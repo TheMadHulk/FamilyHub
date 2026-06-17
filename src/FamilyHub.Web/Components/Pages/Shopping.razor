@@ -38,6 +38,29 @@
     }
 </MudList>
 
+<MudDivider Class="my-4" />
+<MudText Typo="Typo.h6" Class="mb-2">Purchased history (last 2 weeks)</MudText>
+
+@if (_purchasedHistory.Count == 0)
+{
+    <MudText Typo="Typo.body2" Color="Color.Secondary">No purchased items in the last 14 days.</MudText>
+}
+else
+{
+    <MudList T="ShoppingItemDto">
+        @foreach (var item in _purchasedHistory)
+        {
+            <MudListItem Class="px-0">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Class="w-100">
+                    <MudIcon Icon="@Icons.Material.Filled.CheckCircle" Color="Color.Success" />
+                    <MudText Class="flex-grow-1">@item.Name</MudText>
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">@FormatCompletedAt(item.CompletedAt)</MudText>
+                </MudStack>
+            </MudListItem>
+        }
+    </MudList>
+}
+
 @if (_selectedIds.Count > 0)
 {
     <MudStack Row="true" Justify="Justify.FlexEnd" Spacing="2" Class="mt-4">
@@ -52,6 +75,7 @@
 
 @code {
     private IReadOnlyList<ShoppingItemDto> _items = [];
+    private IReadOnlyList<ShoppingItemDto> _purchasedHistory = [];
     private readonly HashSet<Guid> _selectedIds = [];
     private string _newItem = "";
 
@@ -65,7 +89,17 @@
     private async Task LoadAsync()
     {
         _items = await ShoppingListService.GetActiveAsync();
+        _purchasedHistory = await ShoppingListService.GetPurchasedHistoryAsync(14);
         _selectedIds.RemoveWhere(id => _items.All(i => i.Id != id));
+    }
+
+    private static string FormatCompletedAt(DateTime? completedAt)
+    {
+        if (completedAt is null)
+            return "";
+
+        var local = completedAt.Value.ToLocalTime();
+        return $"Purchased {local:ddd d MMM, h:mm tt}";
     }
 
     private void ToggleSelection(Guid id, bool selected)

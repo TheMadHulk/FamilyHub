@@ -8,7 +8,7 @@ namespace FamilyHub.Infrastructure;
 
 public class SchedulingQueryService(FamilyHubDatabase db) : ISchedulingQueryService
 {
-    public async Task<IReadOnlyList<FreeWeekendDto>> FindMutualFreeWeekendsAsync(int weeksAhead = 8, CancellationToken ct = default)
+    public async Task<IReadOnlyList<FreeWeekendDto>> FindMutualFreeWeekendsAsync(int weeksAhead = 8, bool ignoreChurchEvents = false, CancellationToken ct = default)
     {
         var from = DateOnly.FromDateTime(DateTime.Today);
         var to = from.AddDays(weeksAhead * 7);
@@ -18,7 +18,7 @@ public class SchedulingQueryService(FamilyHubDatabase db) : ISchedulingQueryServ
             return [];
 
         var wifeBusy = await GetBusyDatesAsync(wife.Id, from, to, ct);
-        var calendarBusy = await GetCalendarBusyDatesAsync(from, to, ct);
+        var calendarBusy = await GetCalendarBusyDatesAsync(from, to, ignoreChurchEvents, ct);
 
         var results = new List<FreeWeekendDto>();
         for (var d = from; d <= to; d = d.AddDays(1))
@@ -73,11 +73,16 @@ public class SchedulingQueryService(FamilyHubDatabase db) : ISchedulingQueryServ
         return shifts.Select(s => s.Date).ToHashSet();
     }
 
-    private async Task<HashSet<DateOnly>> GetCalendarBusyDatesAsync(DateOnly from, DateOnly to, CancellationToken ct)
+    private async Task<HashSet<DateOnly>> GetCalendarBusyDatesAsync(DateOnly from, DateOnly to, bool ignoreChurchEvents, CancellationToken ct)
     {
         var events = await db.CalendarEvents
             .Find(e => e.StartUtc <= to.ToDateTime(TimeOnly.MaxValue) && e.EndUtc >= from.ToDateTime(TimeOnly.MinValue))
             .ToListAsync(ct);
+
+        if (ignoreChurchEvents)
+            events = events
+                .Where(e => !e.Title.Contains("church", StringComparison.OrdinalIgnoreCase))
+                .ToList();
 
         return events.SelectMany(e =>
         {

@@ -45,6 +45,17 @@ public class ShoppingListService(FamilyHubDatabase db) : IShoppingListService
         return items.Select(ToDto).ToList();
     }
 
+    public async Task<IReadOnlyList<ShoppingItemDto>> GetPurchasedHistoryAsync(int days = 14, CancellationToken ct = default)
+    {
+        var cutoff = DateTime.UtcNow.AddDays(-Math.Max(1, days));
+        var items = await db.ShoppingItems
+            .Find(i => i.IsCompleted && i.CompletedAt != null && i.CompletedAt >= cutoff)
+            .SortByDescending(i => i.CompletedAt)
+            .ThenByDescending(i => i.CreatedAt)
+            .ToListAsync(ct);
+        return items.Select(ToDto).ToList();
+    }
+
     public async Task<int> CleanupCompletedAsync(int olderThanDays, CancellationToken ct = default)
     {
         var cutoff = DateTime.UtcNow.AddDays(-olderThanDays);
@@ -54,5 +65,5 @@ public class ShoppingListService(FamilyHubDatabase db) : IShoppingListService
     }
 
     private static ShoppingItemDto ToDto(ShoppingItem i) =>
-        new(i.Id, i.Name, i.IsCompleted, i.CreatedAt);
+        new(i.Id, i.Name, i.IsCompleted, i.CreatedAt, i.CompletedAt);
 }

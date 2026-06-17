@@ -19,6 +19,7 @@ public interface IShoppingListService
     Task<bool> CompleteAsync(Guid id, CancellationToken ct = default);
     Task<bool> RemoveAsync(Guid id, CancellationToken ct = default);
     Task<IReadOnlyList<ShoppingItemDto>> GetActiveAsync(CancellationToken ct = default);
+    Task<IReadOnlyList<ShoppingItemDto>> GetPurchasedHistoryAsync(int days = 14, CancellationToken ct = default);
     Task<int> CleanupCompletedAsync(int olderThanDays, CancellationToken ct = default);
 }
 
@@ -57,7 +58,7 @@ public interface IGoogleCalendarService
 
 public interface ISchedulingQueryService
 {
-    Task<IReadOnlyList<FreeWeekendDto>> FindMutualFreeWeekendsAsync(int weeksAhead = 8, CancellationToken ct = default);
+    Task<IReadOnlyList<FreeWeekendDto>> FindMutualFreeWeekendsAsync(int weeksAhead = 8, bool ignoreChurchEvents = false, CancellationToken ct = default);
     Task<IReadOnlyList<FreeTimeSlotDto>> FindFreeEveningsAsync(int daysAhead = 14, CancellationToken ct = default);
     Task<int> CountAnnualLeaveDaysAsync(string familyMemberName, int year, CancellationToken ct = default);
 }

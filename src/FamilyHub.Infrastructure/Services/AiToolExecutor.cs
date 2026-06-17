@@ -70,7 +70,8 @@ public class AiToolExecutor(
             } }),
         Tool("FindMutualFreeTime", "Find weekends when both partners are free",
             new { type = "object", properties = new {
-                weeksAhead = Prop("integer", "Weeks to search", 8)
+                weeksAhead = Prop("integer", "Weeks to search", 8),
+                ignoreChurchEvents = Prop("boolean", "When true, church events are ignored while checking free weekends", false)
             } }),
         Tool("AddShoppingItem", "Add item to shopping list",
             new { type = "object", properties = new {
@@ -97,6 +98,13 @@ public class AiToolExecutor(
                 to = Prop("string", "End date YYYY-MM-DD"),
                 familyMemberName = Prop("string", "Family member name", "Binta")
             }, required = new[] { "from", "to" } }),
+        Tool("FindNextWorkingShift", "Find the next date a family member is actually working on a given weekday, considering leave/holiday calendar events",
+            new { type = "object", properties = new {
+                dayOfWeek = Prop("string", "Weekday name, e.g. Sunday"),
+                familyMemberName = Prop("string", "Family member name", "Binta"),
+                shiftType = Prop("string", "Optional shift type filter, e.g. Long Day, Night"),
+                weeksAhead = Prop("integer", "How many weeks to search ahead", 26)
+            }, required = new[] { "dayOfWeek" } }),
         Tool("GetFamilyRecord", "Get a family vault record (requires vault PIN session)",
             new { type = "object", properties = new {
                 familyMemberName = Prop("string", "Family member name"),
@@ -133,7 +141,9 @@ public class AiToolExecutor(
             "FindFreeWeekends" => await calendarService.FindFreeWeekendsAsync(
                 root.TryGetProperty("weeksAhead", out var w) ? w.GetInt32() : 8, ct),
             "FindMutualFreeTime" => await schedulingQueryService.FindMutualFreeWeekendsAsync(
-                root.TryGetProperty("weeksAhead", out var mw) ? mw.GetInt32() : 8, ct),
+                root.TryGetProperty("weeksAhead", out var mw) ? mw.GetInt32() : 8,
+                GetBool(root, "ignoreChurchEvents") ?? false,
+                ct),
             "AddShoppingItem" => await shoppingListService.AddAsync(GetString(root, "name")!, userId, ct),
             "CompleteShoppingItem" => await CompleteShoppingByNameAsync(GetString(root, "name")!, ct),
             "RemoveShoppingItem" => await RemoveShoppingByNameAsync(GetString(root, "name")!, ct),
@@ -146,6 +156,7 @@ public class AiToolExecutor(
                 DateOnly.Parse(GetString(root, "from")!),
                 DateOnly.Parse(GetString(root, "to")!),
                 GetString(root, "familyMemberName"), ct),
+            "FindNextWorkingShift" => await FindNextWorkingShiftAsync(root, ct),
             "GetFamilyRecord" => await GetFamilyRecordAsync(userId, root, ct),
             "SetHomeAddress" => await familySettingsService.SetHomeAddressAsync(GetString(root, "address")!, ct),
             "GetHomeWeather" => await weatherService.GetCurrentAsync(ct) ?? (object)new { message = "Weather unavailable." },
@@ -243,6 +254,71 @@ public class AiToolExecutor(
         return created;
     }
 
+    private async Task<object> FindNextWorkingShiftAsync(JsonElement root, CancellationToken ct)
+    {
+        var dayRaw = GetString(root, "dayOfWeek");
+        if (string.IsNullOrWhiteSpace(dayRaw) || !Enum.TryParse<DayOfWeek>(dayRaw, true, out var targetDay))
+            return new { error = "Invalid dayOfWeek. Use Monday..Sunday." };
+
+        var memberName = GetString(root, "familyMemberName");
+        if (string.IsNullOrWhiteSpace(memberName))
+            memberName = "Binta";
+        var shiftTypeFilter = GetString(root, "shiftType");
+
+        var weeksAhead = root.TryGetProperty("weeksAhead", out var weeksEl) ? weeksEl.GetInt32() : 26;
+        weeksAhead = Math.Clamp(weeksAhead, 1, 104);
+
+        var from = DateOnly.FromDateTime(DateTime.UtcNow.Date);
+        var to = from.AddDays(weeksAhead * 7);
+        var shifts = await rotaService.GetShiftsAsync(from, to, memberName, ct);
+        var events = await calendarService.GetEventsAsync(
+            from.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc),
+            to.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc),
+            ct);
+
+        var shiftsByDate = shifts
+            .GroupBy(s => s.Date)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        for (var date = from; date <= to; date = date.AddDays(1))
+        {
+            if (date.DayOfWeek != targetDay)
+                continue;
+
+            if (!shiftsByDate.TryGetValue(date, out var dayShifts) || dayShifts.All(IsNonWorkingShift))
+                continue;
+
+            if (HasLeaveOverride(events, date, memberName))
+                continue;
+
+            var workingShifts = dayShifts.Where(s => !IsNonWorkingShift(s));
+            if (!string.IsNullOrWhiteSpace(shiftTypeFilter))
+                workingShifts = workingShifts.Where(s => ShiftMatches(s, shiftTypeFilter));
+
+            var shift = workingShifts.FirstOrDefault();
+            if (shift is null)
+                continue;
+            return new
+            {
+                familyMemberName = memberName,
+                date = date.ToString("yyyy-MM-dd"),
+                dayOfWeek = date.DayOfWeek.ToString(),
+                isWorking = true,
+                shiftType = shift.ShiftType,
+                customLabel = shift.CustomLabel
+            };
+        }
+
+        return new
+        {
+            familyMemberName = memberName,
+            dayOfWeek = targetDay.ToString(),
+            isWorking = false,
+            shiftType = shiftTypeFilter,
+            message = $"No matching working {targetDay} found in the next {weeksAhead} weeks after accounting for leave/holiday events."
+        };
+    }
+
     private async Task<bool> CompleteShoppingByNameAsync(string name, CancellationToken ct)
     {
         var items = await shoppingListService.GetActiveAsync(ct);
@@ -294,5 +370,43 @@ public class AiToolExecutor(
 
         // Treat unspecified timestamps as local wall-clock times entered by users/AI.
         return DateTime.SpecifyKind(dt, DateTimeKind.Local).ToUniversalTime();
+    }
+
+    private static bool IsNonWorkingShift(ShiftDto shift) =>
+        shift.ShiftType.Equals("Off", StringComparison.OrdinalIgnoreCase)
+        || shift.ShiftType.Equals("Annual Leave", StringComparison.OrdinalIgnoreCase);
+
+    private static bool HasLeaveOverride(IReadOnlyList<CalendarEventDto> events, DateOnly date, string familyMemberName)
+    {
+        foreach (var ev in events)
+        {
+            var isLeave = ev.EventType.Equals("Leave", StringComparison.OrdinalIgnoreCase)
+                || ev.Title.Contains("holiday", StringComparison.OrdinalIgnoreCase)
+                || ev.Title.Contains("leave", StringComparison.OrdinalIgnoreCase);
+            if (!isLeave)
+                continue;
+
+            if (!string.IsNullOrWhiteSpace(ev.FamilyMemberName)
+                && !ev.FamilyMemberName.Equals(familyMemberName, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var start = DateOnly.FromDateTime(ev.StartUtc);
+            var endInclusive = DateOnly.FromDateTime((ev.EndUtc <= ev.StartUtc ? ev.StartUtc : ev.EndUtc.AddSeconds(-1)));
+            if (date >= start && date <= endInclusive)
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool ShiftMatches(ShiftDto shift, string shiftTypeFilter)
+    {
+        if (string.IsNullOrWhiteSpace(shiftTypeFilter))
+            return true;
+
+        var normalizedFilter = shiftTypeFilter.Trim().Replace("-", " ", StringComparison.Ordinal).ToLowerInvariant();
+        var normalizedShift = shift.ShiftType.Trim().Replace("-", " ", StringComparison.Ordinal).ToLowerInvariant();
+        return normalizedShift.Contains(normalizedFilter, StringComparison.Ordinal)
+               || normalizedFilter.Contains(normalizedShift, StringComparison.Ordinal);
     }
 }

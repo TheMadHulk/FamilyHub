@@ -1,5 +1,6 @@
 using System.ClientModel;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using FamilyHub.Application;
 using FamilyHub.Application.DTOs;
@@ -40,11 +41,15 @@ public class AiService(
         - Only report facts returned by tools. Never invent, assume, or recall events or list items.
         - If a tool returns empty results, say nothing is scheduled — do not guess.
         - Do not answer scheduling questions from conversation history alone; re-query when needed.
+        - For rota/work questions (e.g., "is Binta working Sunday?" / "next Sunday she works"): use FindNextWorkingShift or GetShifts before answering.
+        - If leave/holiday exists on that date, treat as not working even if a shift exists.
+        - Always ensure weekday/date consistency (e.g., do not call a Saturday a Sunday).
+        - For free-weekend questions, use FindMutualFreeTime. If user says ignore/exclude church, set ignoreChurchEvents=true.
 
         {0}
         """;
 
-    private const int ConversationRetentionDays = 30;
+    private const int ConversationRetentionDays = 180;
 
     public async Task<AiConversationListDto> GetRecentConversationsAsync(Guid userId, int skip = 0, int limit = 10, CancellationToken ct = default)
     {
@@ -112,6 +117,24 @@ public class AiService(
         conversationId = conversation.Id;
         var messages = JsonSerializer.Deserialize<List<ChatMessageDto>>(conversation.MessagesJson, JsonOptions) ?? [];
         messages.Add(new ChatMessageDto("user", message, DateTime.UtcNow));
+
+        var weekendDirectAnswer = await TryHandleWeekendQuestionDirectlyAsync(userId, message, ct);
+        if (weekendDirectAnswer is not null)
+        {
+            messages.Add(new ChatMessageDto("assistant", weekendDirectAnswer, DateTime.UtcNow));
+            await SaveConversationAsync(conversation, messages, ct);
+            yield return weekendDirectAnswer;
+            yield break;
+        }
+
+        var rotaDirectAnswer = await TryHandleRotaQuestionDirectlyAsync(userId, message, ct);
+        if (rotaDirectAnswer is not null)
+        {
+            messages.Add(new ChatMessageDto("assistant", rotaDirectAnswer, DateTime.UtcNow));
+            await SaveConversationAsync(conversation, messages, ct);
+            yield return rotaDirectAnswer;
+            yield break;
+        }
 
         if (string.IsNullOrWhiteSpace(openAiOptions.Value.ApiKey))
         {
@@ -210,6 +233,113 @@ public class AiService(
         var daysUntil = ((int)day - (int)today.DayOfWeek + 7) % 7;
         if (daysUntil == 0) daysUntil = 7;
         return today.AddDays(daysUntil);
+    }
+
+    private async Task<string?> TryHandleRotaQuestionDirectlyAsync(Guid userId, string message, CancellationToken ct)
+    {
+        var lower = message.ToLowerInvariant();
+        var asksRota = lower.Contains("rota", StringComparison.Ordinal)
+                       || lower.Contains("shift", StringComparison.Ordinal)
+                       || lower.Contains("working", StringComparison.Ordinal)
+                       || lower.Contains("long day", StringComparison.Ordinal)
+                       || lower.Contains("night shift", StringComparison.Ordinal);
+        if (!asksRota)
+            return null;
+
+        var day = ExtractDayOfWeek(lower);
+        if (day is null)
+            return null;
+
+        var member = lower.Contains("midhun", StringComparison.Ordinal) ? "Midhun" : "Binta";
+        var shiftType = lower.Contains("long day", StringComparison.Ordinal) ? "Long Day"
+            : lower.Contains("night", StringComparison.Ordinal) ? "Night"
+            : null;
+
+        var toolResult = await toolExecutor.ExecuteAsync(
+            userId,
+            "FindNextWorkingShift",
+            JsonSerializer.Serialize(new
+            {
+                dayOfWeek = day.Value.ToString(),
+                familyMemberName = member,
+                shiftType,
+                weeksAhead = 52
+            }),
+            ct);
+
+        using var doc = JsonDocument.Parse(toolResult);
+        var root = doc.RootElement;
+
+        if (root.TryGetProperty("error", out var errorProp))
+            return $"I could not check the rota right now: {errorProp.GetString()}";
+
+        var isWorking = root.TryGetProperty("isWorking", out var workingProp) && workingProp.GetBoolean();
+        if (!isWorking)
+            return root.TryGetProperty("message", out var noMatch)
+                ? noMatch.GetString()
+                : $"No matching {day.Value} shift found.";
+
+        var date = root.GetProperty("date").GetString();
+        var dayName = root.GetProperty("dayOfWeek").GetString();
+        var shift = root.TryGetProperty("shiftType", out var shiftProp) ? shiftProp.GetString() : "shift";
+        return $"{member}'s next {shift?.ToLowerInvariant()} on {dayName} is {date}.";
+    }
+
+    private static DayOfWeek? ExtractDayOfWeek(string text)
+    {
+        foreach (var name in Enum.GetNames<DayOfWeek>())
+        {
+            if (Regex.IsMatch(text, $@"\b{name.ToLowerInvariant()}\b", RegexOptions.CultureInvariant))
+                return Enum.Parse<DayOfWeek>(name);
+        }
+
+        return null;
+    }
+
+    private async Task<string?> TryHandleWeekendQuestionDirectlyAsync(Guid userId, string message, CancellationToken ct)
+    {
+        var lower = message.ToLowerInvariant();
+        var mentionsWeekend = lower.Contains("free weekend", StringComparison.Ordinal)
+                              || lower.Contains("weekend free", StringComparison.Ordinal)
+                              || (lower.Contains("weekend", StringComparison.Ordinal) && lower.Contains("next", StringComparison.Ordinal));
+        if (!mentionsWeekend && !lower.Contains("ignore church", StringComparison.Ordinal))
+            return null;
+
+        var ignoreChurch = lower.Contains("ignore church", StringComparison.Ordinal)
+                           || lower.Contains("without church", StringComparison.Ordinal)
+                           || lower.Contains("excluding church", StringComparison.Ordinal);
+
+        var toolResult = await toolExecutor.ExecuteAsync(
+            userId,
+            "FindMutualFreeTime",
+            JsonSerializer.Serialize(new
+            {
+                weeksAhead = 16,
+                ignoreChurchEvents = ignoreChurch
+            }),
+            ct);
+
+        using var doc = JsonDocument.Parse(toolResult);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array)
+            return null;
+
+        var weekends = doc.RootElement.EnumerateArray().ToList();
+        if (weekends.Count == 0)
+        {
+            return ignoreChurch
+                ? "Even after ignoring church events, I cannot find a completely free weekend in the next 16 weeks."
+                : "I cannot find a completely free weekend in the next 16 weeks.";
+        }
+
+        var first = weekends[0];
+        var sat = first.TryGetProperty("Saturday", out var satProp) ? satProp.GetString() : null;
+        var sun = first.TryGetProperty("Sunday", out var sunProp) ? sunProp.GetString() : null;
+        var reason = first.TryGetProperty("Reason", out var reasonProp) ? reasonProp.GetString() : "Both partners free";
+
+        if (string.IsNullOrWhiteSpace(sat) || string.IsNullOrWhiteSpace(sun))
+            return null;
+
+        return $"Your next free weekend is {sat} to {sun} ({reason}).";
     }
 
     private async Task<AiConversation> GetOrCreateConversationAsync(Guid userId, Guid? conversationId, CancellationToken ct)
