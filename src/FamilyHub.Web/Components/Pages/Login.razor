@@ -1,0 +1,18 @@
+@page "/login"
+@layout EmptyLayout
+@attribute [Microsoft.AspNetCore.Authorization.AllowAnonymous]
+
+<PageTitle>Login - Family Hub</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.Small" Class="mt-16">
+    <MudPaper Class="pa-8 text-center" Elevation="4">
+        <MudText Typo="Typo.h4" Class="mb-2">Family Hub</MudText>
+        <MudText Typo="Typo.body1" Color="Color.Secondary" Class="mb-6">
+            Your family's operating system
+        </MudText>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Large"
+                   Href="/signin" StartIcon="@Icons.Custom.Brands.Google" Class="touch-target">
+            Sign in with Google
+        </MudButton>
+    </MudPaper>
+</MudContainer>

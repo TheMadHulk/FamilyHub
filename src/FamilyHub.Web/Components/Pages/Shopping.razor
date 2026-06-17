@@ -1,0 +1,130 @@
+@page "/shopping"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@inject IShoppingListService ShoppingListService
+@inject ICurrentUserService CurrentUser
+@rendermode InteractiveServer
+
+<PageTitle>Shopping - Family Hub</PageTitle>
+
+<MudText Typo="Typo.h4" Class="mb-4">Shopping List</MudText>
+
+<MudStack Row="true" Class="mb-4">
+    <MudTextField @bind-Value="_newItem" Label="Add item" Variant="Variant.Outlined" Class="flex-grow-1" />
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="AddItemAsync" Class="touch-target">Add</MudButton>
+</MudStack>
+
+@if (_items.Count > 0)
+{
+    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Class="mb-2">
+        <MudCheckBox T="bool?" TriState="true" Value="@SelectAllState" ValueChanged="OnSelectAllChanged" Color="Color.Primary" />
+        <MudText Typo="Typo.body2">Select all</MudText>
+    </MudStack>
+}
+
+<MudList T="ShoppingItemDto">
+    @foreach (var item in _items)
+    {
+        <MudListItem Class="px-0">
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1" Class="w-100">
+                <MudCheckBox T="bool"
+                             Value="@_selectedIds.Contains(item.Id)"
+                             ValueChanged="@(selected => ToggleSelection(item.Id, selected))"
+                             Color="Color.Primary" />
+                <MudText Class="flex-grow-1">@item.Name</MudText>
+                <MudIconButton Icon="@Icons.Material.Filled.Check" OnClick="() => CompleteAsync(item.Id)" Class="touch-target" />
+                <MudIconButton Icon="@Icons.Material.Filled.Delete" OnClick="() => RemoveAsync(item.Id)" Class="touch-target" />
+            </MudStack>
+        </MudListItem>
+    }
+</MudList>
+
+@if (_selectedIds.Count > 0)
+{
+    <MudStack Row="true" Justify="Justify.FlexEnd" Spacing="2" Class="mt-4">
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="CompleteSelectedAsync" Class="touch-target">
+            Complete (@_selectedIds.Count)
+        </MudButton>
+        <MudButton Variant="Variant.Outlined" Color="Color.Error" OnClick="RemoveSelectedAsync" Class="touch-target">
+            Delete (@_selectedIds.Count)
+        </MudButton>
+    </MudStack>
+}
+
+@code {
+    private IReadOnlyList<ShoppingItemDto> _items = [];
+    private readonly HashSet<Guid> _selectedIds = [];
+    private string _newItem = "";
+
+    private bool? SelectAllState =>
+        _items.Count == 0 ? false :
+        _selectedIds.Count == 0 ? false :
+        _selectedIds.Count == _items.Count ? true : null;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _items = await ShoppingListService.GetActiveAsync();
+        _selectedIds.RemoveWhere(id => _items.All(i => i.Id != id));
+    }
+
+    private void ToggleSelection(Guid id, bool selected)
+    {
+        if (selected)
+            _selectedIds.Add(id);
+        else
+            _selectedIds.Remove(id);
+    }
+
+    private void OnSelectAllChanged(bool? value)
+    {
+        if (value == true)
+        {
+            foreach (var item in _items)
+                _selectedIds.Add(item.Id);
+        }
+        else
+        {
+            _selectedIds.Clear();
+        }
+    }
+
+    private async Task AddItemAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_newItem)) return;
+        var userId = await CurrentUser.GetUserIdAsync();
+        await ShoppingListService.AddAsync(_newItem, userId);
+        _newItem = "";
+        await LoadAsync();
+    }
+
+    private async Task CompleteAsync(Guid id)
+    {
+        await ShoppingListService.CompleteAsync(id);
+        _selectedIds.Remove(id);
+        await LoadAsync();
+    }
+
+    private async Task RemoveAsync(Guid id)
+    {
+        await ShoppingListService.RemoveAsync(id);
+        _selectedIds.Remove(id);
+        await LoadAsync();
+    }
+
+    private async Task CompleteSelectedAsync()
+    {
+        foreach (var id in _selectedIds.ToList())
+            await ShoppingListService.CompleteAsync(id);
+        _selectedIds.Clear();
+        await LoadAsync();
+    }
+
+    private async Task RemoveSelectedAsync()
+    {
+        foreach (var id in _selectedIds.ToList())
+            await ShoppingListService.RemoveAsync(id);
+        _selectedIds.Clear();
+        await LoadAsync();
+    }
+}

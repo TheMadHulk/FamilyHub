@@ -1,0 +1,153 @@
+@page "/vault"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@inject IFamilyVaultService VaultService
+@inject IVaultSessionService VaultSession
+@inject ICurrentUserService CurrentUser
+@rendermode InteractiveServer
+
+<PageTitle>Family Vault - Family Hub</PageTitle>
+
+<MudText Typo="Typo.h4" Class="mb-4">Family Vault</MudText>
+
+@if (!_unlocked)
+{
+    <MudPaper Class="pa-4" Style="max-width: 400px;" Elevation="2">
+        <MudText Class="mb-4">Enter your PIN to access sensitive family records.</MudText>
+        <MudTextField @bind-Value="_pin" Label="PIN" InputType="InputType.Password" Variant="Variant.Outlined" Class="mb-4" />
+        @if (!_hasPin)
+        {
+            <MudTextField @bind-Value="_confirmPin" Label="Confirm PIN" InputType="InputType.Password" Variant="Variant.Outlined" Class="mb-4" />
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SetupPinAsync">Set PIN</MudButton>
+        }
+        else
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="UnlockAsync">Unlock</MudButton>
+        }
+        @if (!string.IsNullOrEmpty(_error))
+        {
+            <MudAlert Severity="Severity.Error" Class="mt-4">@_error</MudAlert>
+        }
+    </MudPaper>
+}
+else
+{
+    <MudButton Variant="Variant.Outlined" OnClick="Lock" Class="mb-4">Lock Vault</MudButton>
+
+    @foreach (var member in _members)
+    {
+        <MudExpansionPanels Class="mb-4">
+            <MudExpansionPanel Text="@member.Name">
+                <MudGrid>
+                    @foreach (var recordType in GetRecordTypes(member.Role))
+                    {
+                        var existing = _records.Where(r => r.FamilyMemberName == member.Name && r.RecordType == recordType).FirstOrDefault();
+                        <MudItem xs="12" sm="6">
+                            <MudTextField Value="@GetEditValue(member.Id, recordType, existing)"
+                                          ValueChanged="@((string v) => SetEditValue(member.Id, recordType, v))"
+                                          Label="@FormatRecordTypeLabel(recordType)"
+                                          Placeholder="@FormatRecordTypeLabel(recordType)"
+                                          Variant="Variant.Outlined" FullWidth="true" />
+                        </MudItem>
+                    }
+                </MudGrid>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Class="mt-4"
+                           OnClick="() => SaveMemberAsync(member.Id)">Save @member.Name</MudButton>
+            </MudExpansionPanel>
+        </MudExpansionPanels>
+    }
+}
+
+@code {
+    private bool _unlocked;
+    private bool _hasPin;
+    private string _pin = "";
+    private string _confirmPin = "";
+    private string? _error;
+    private Guid _userId;
+    private IReadOnlyList<FamilyMemberDto> _members = [];
+    private IReadOnlyList<FamilyRecordDto> _records = [];
+    private readonly Dictionary<string, string> _editValues = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        var userId = await CurrentUser.GetUserIdAsync();
+        if (userId is null) return;
+        _userId = userId.Value;
+        _hasPin = await VaultService.HasPinAsync(_userId);
+        _unlocked = VaultSession.IsVaultUnlocked(_userId);
+        if (_unlocked) await LoadDataAsync();
+    }
+
+    private async Task SetupPinAsync()
+    {
+        if (_pin != _confirmPin || _pin.Length < 4)
+        {
+            _error = "PIN must be at least 4 digits and match confirmation.";
+            return;
+        }
+        await VaultService.SetPinAsync(_userId, _pin);
+        VaultSession.UnlockVault(_userId);
+        _unlocked = true;
+        _hasPin = true;
+        await LoadDataAsync();
+    }
+
+    private async Task UnlockAsync()
+    {
+        if (!await VaultService.VerifyPinAsync(_userId, _pin))
+        {
+            _error = "Incorrect PIN.";
+            return;
+        }
+        VaultSession.UnlockVault(_userId);
+        _unlocked = true;
+        _error = null;
+        await LoadDataAsync();
+    }
+
+    private void Lock()
+    {
+        VaultSession.LockVault(_userId);
+        _unlocked = false;
+        _pin = "";
+    }
+
+    private async Task LoadDataAsync()
+    {
+        _members = await VaultService.GetFamilyMembersAsync();
+        _records = [];
+        foreach (var member in _members)
+        {
+            var memberRecords = await VaultService.GetRecordsAsync(member.Id, reveal: true);
+            _records = _records.Concat(memberRecords).ToList();
+        }
+    }
+
+    private static IEnumerable<string> GetRecordTypes(string role) => role == "Child"
+        ? ["DateOfBirth", "NhsNumber", "SchoolInformation", "EmergencyContact"]
+        : ["DateOfBirth", "NhsNumber", "NationalInsuranceNumber", "TaxCode", "DrivingLicenceNumber",
+           "PassportNumber", "PassportExpiry", "EmployeeNumber", "EmergencyContact"];
+
+    private static string FormatRecordTypeLabel(string recordType) =>
+        System.Text.RegularExpressions.Regex.Replace(recordType, "([a-z])([A-Z])", "$1 $2");
+
+    private string GetEditValue(Guid memberId, string recordType, FamilyRecordDto? existing)
+    {
+        var key = $"{memberId}:{recordType}";
+        return _editValues.TryGetValue(key, out var v) ? v : existing?.MaskedValue ?? "";
+    }
+
+    private void SetEditValue(Guid memberId, string recordType, string value) =>
+        _editValues[$"{memberId}:{recordType}"] = value;
+
+    private async Task SaveMemberAsync(Guid memberId)
+    {
+        foreach (var kvp in _editValues.Where(k => k.Key.StartsWith(memberId.ToString())))
+        {
+            var recordType = kvp.Key.Split(':')[1];
+            if (!string.IsNullOrWhiteSpace(kvp.Value))
+                await VaultService.UpsertRecordAsync(memberId, recordType, kvp.Value, null);
+        }
+        await LoadDataAsync();
+    }
+}

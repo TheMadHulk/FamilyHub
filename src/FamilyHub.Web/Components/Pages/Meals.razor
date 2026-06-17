@@ -1,0 +1,36 @@
+@page "/meals"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@inject IMealPlannerService MealPlannerService
+@rendermode InteractiveServer
+
+<PageTitle>Meals - Family Hub</PageTitle>
+
+<MudText Typo="Typo.h4" Class="mb-4">Weekly Meal Planner</MudText>
+
+<MudGrid>
+    @foreach (var day in Enum.GetValues<DayOfWeek>().OrderBy(d => ((int)d + 6) % 7))
+    {
+        var meal = _meals.FirstOrDefault(m => m.DayOfWeek == day);
+        <MudItem xs="12" sm="6" md="4">
+            <MudPaper Class="pa-4" Elevation="2">
+                <MudText Typo="Typo.h6">@day</MudText>
+                <MudTextField Value="@(meal?.MealName ?? "")" ValueChanged="@(async (string v) => await SaveMealAsync(day, v))"
+                              Label="Meal" Variant="Variant.Outlined" FullWidth="true" />
+            </MudPaper>
+        </MudItem>
+    }
+</MudGrid>
+
+@code {
+    private IReadOnlyList<MealPlanDto> _meals = [];
+
+    protected override async Task OnInitializedAsync() =>
+        _meals = await MealPlannerService.GetWeekAsync();
+
+    private async Task SaveMealAsync(DayOfWeek day, string mealName)
+    {
+        if (string.IsNullOrWhiteSpace(mealName)) return;
+        await MealPlannerService.SetMealAsync(day, mealName);
+        _meals = await MealPlannerService.GetWeekAsync();
+    }
+}

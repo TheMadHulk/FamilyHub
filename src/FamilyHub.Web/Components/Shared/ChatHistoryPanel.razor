@@ -1,0 +1,73 @@
+<MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true"
+           StartIcon="@Icons.Material.Filled.Add" OnClick="OnNewChat"
+           Disabled="@IsLoading" Class="mb-3">
+    New Chat
+</MudButton>
+
+@if (Conversations.Count == 0)
+{
+    <MudText Typo="Typo.caption" Color="Color.Secondary">No past chats yet.</MudText>
+}
+else
+{
+    @foreach (var conv in Conversations)
+    {
+        <div class="@($"fh-chat-history-row {(ActiveConversationId == conv.Id ? "is-active" : "")}")">
+            <button type="button"
+                    class="fh-chat-history-item"
+                    disabled="@IsLoading"
+                    @onclick="() => OnSelect.InvokeAsync(conv.Id)">
+                <span class="fh-chat-history-title">@conv.Title</span>
+                <span class="fh-chat-history-date">@FormatRelativeDate(conv.UpdatedAt)</span>
+            </button>
+            <button type="button"
+                    class="fh-chat-history-delete"
+                    disabled="@IsLoading"
+                    aria-label="Delete chat"
+                    @onclick="() => OnDelete.InvokeAsync(conv.Id)"
+                    @onclick:stopPropagation="true">
+                <MudIcon Icon="@Icons.Material.Filled.Delete" Size="Size.Small" />
+            </button>
+        </div>
+    }
+
+    @if (HasMore)
+    {
+        <MudButton Variant="Variant.Text" Color="Color.Primary" FullWidth="true"
+                   OnClick="OnLoadMore" Disabled="@(IsLoading || IsLoadingMore)"
+                   Class="mt-2">
+            @if (IsLoadingMore)
+            {
+                <MudProgressCircular Indeterminate="true" Size="Size.Small" Class="mr-2" />
+            }
+            Load more
+        </MudButton>
+    }
+}
+
+@code {
+    [Parameter] public IReadOnlyList<AiConversationSummaryDto> Conversations { get; set; } = [];
+    [Parameter] public Guid? ActiveConversationId { get; set; }
+    [Parameter] public bool IsLoading { get; set; }
+    [Parameter] public bool IsLoadingMore { get; set; }
+    [Parameter] public bool HasMore { get; set; }
+    [Parameter] public EventCallback OnNewChat { get; set; }
+    [Parameter] public EventCallback OnLoadMore { get; set; }
+    [Parameter] public EventCallback<Guid> OnSelect { get; set; }
+    [Parameter] public EventCallback<Guid> OnDelete { get; set; }
+
+    private static string FormatRelativeDate(DateTime updatedAt)
+    {
+        var local = updatedAt.ToLocalTime();
+        var today = DateTime.Today;
+        var date = local.Date;
+
+        if (date == today)
+            return local.ToString("h:mm tt");
+        if (date == today.AddDays(-1))
+            return "Yesterday";
+        if (date > today.AddDays(-7))
+            return local.ToString("dddd");
+        return local.ToString("d MMM");
+    }
+}

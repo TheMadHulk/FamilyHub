@@ -1,0 +1,332 @@
+@using FamilyHub.Application.DTOs
+@using FamilyHub.Application.Interfaces
+@using FamilyHub.Domain.Enums
+@inject ICalendarService CalendarService
+@inject IFamilyVaultService VaultService
+
+@if (IsOpen && Event is not null)
+{
+    <div class="fh-modal-backdrop" @onclick="HandleClose">
+        <section class="fh-modal-card" role="dialog" aria-modal="true" aria-label="Event details" @onclick:stopPropagation="true">
+            <header class="fh-modal-header">
+                <h3 class="fh-modal-title">@(_editing ? "Edit event" : Event.Title)</h3>
+                <button type="button" class="fh-modal-close" @onclick="HandleClose" aria-label="Close">×</button>
+            </header>
+
+            @if (_editing)
+            {
+                <div class="fh-modal-body">
+                    <label class="fh-modal-field">
+                        <span class="fh-modal-label">Title</span>
+                        <input class="fh-modal-input" @bind="_editTitle" />
+                    </label>
+                    <label class="fh-modal-field">
+                        <span class="fh-modal-label">Description</span>
+                        <textarea class="fh-modal-input fh-modal-textarea" rows="3" @bind="_editDescription"></textarea>
+                    </label>
+                    <label class="fh-modal-field fh-modal-checkbox">
+                        <input type="checkbox" @bind="_editAllDay" />
+                        <span>All day</span>
+                    </label>
+                    @if (_editAllDay)
+                    {
+                        <label class="fh-modal-field">
+                            <span class="fh-modal-label">Start date</span>
+                            <input class="fh-modal-input" type="date" @bind="_editStartDate" />
+                        </label>
+                        <label class="fh-modal-field">
+                            <span class="fh-modal-label">End date</span>
+                            <input class="fh-modal-input" type="date" @bind="_editEndDate" />
+                        </label>
+                    }
+                    else
+                    {
+                        <label class="fh-modal-field">
+                            <span class="fh-modal-label">Start</span>
+                            <input class="fh-modal-input" type="datetime-local" @bind="_editStartLocal" />
+                        </label>
+                        <label class="fh-modal-field">
+                            <span class="fh-modal-label">End</span>
+                            <input class="fh-modal-input" type="datetime-local" @bind="_editEndLocal" />
+                        </label>
+                    }
+                    <label class="fh-modal-field">
+                        <span class="fh-modal-label">Type</span>
+                        <select class="fh-modal-input" @bind="_editEventType">
+                            @foreach (var type in _eventTypes)
+                            {
+                                <option value="@type">@type</option>
+                            }
+                        </select>
+                    </label>
+                    <label class="fh-modal-field">
+                        <span class="fh-modal-label">Family member</span>
+                        <select class="fh-modal-input" @bind="_editFamilyMemberName">
+                            <option value="">None</option>
+                            @foreach (var member in _members)
+                            {
+                                <option value="@member.Name">@member.Name</option>
+                            }
+                        </select>
+                    </label>
+                    @if (!string.IsNullOrWhiteSpace(_error))
+                    {
+                        <div class="fh-modal-error">@_error</div>
+                    }
+                </div>
+            }
+            else
+            {
+                <div class="fh-modal-body">
+                    <div class="fh-modal-row">
+                        <span class="fh-modal-label">Time</span>
+                        <span class="fh-modal-value">@FamilyUiHelpers.FormatEventTime(Event)</span>
+                    </div>
+                    <div class="fh-modal-row">
+                        <span class="fh-modal-label">Type</span>
+                        <span class="fh-modal-value">@Event.EventType</span>
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(Event.FamilyMemberName))
+                    {
+                        <div class="fh-modal-row">
+                            <span class="fh-modal-label">Family member</span>
+                            <span class="fh-modal-value">@Event.FamilyMemberName</span>
+                        </div>
+                    }
+                    <div class="fh-modal-row">
+                        <span class="fh-modal-label">Added on</span>
+                        <span class="fh-modal-value">@FamilyUiHelpers.ToUkLocal(Event.CreatedAt).ToString("dd MMM yyyy, h:mm tt")</span>
+                    </div>
+                    <div class="fh-modal-row">
+                        <span class="fh-modal-label">Source</span>
+                        <span class="fh-modal-value">@(string.IsNullOrWhiteSpace(Event.Source) ? "Unknown" : Event.Source)</span>
+                    </div>
+                    <div class="fh-modal-row">
+                        <span class="fh-modal-label">Added by</span>
+                        <span class="fh-modal-value">@(string.IsNullOrWhiteSpace(Event.AddedBy) ? "Unknown" : Event.AddedBy)</span>
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(Event.Description))
+                    {
+                        <div class="fh-modal-row">
+                            <span class="fh-modal-label">Description</span>
+                            <span class="fh-modal-value">@Event.Description</span>
+                        </div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(_error))
+                    {
+                        <div class="fh-modal-error">@_error</div>
+                    }
+                </div>
+            }
+
+            <footer class="fh-modal-footer">
+                @if (_confirmDelete)
+                {
+                    <span class="fh-modal-confirm-text">Delete this event?</span>
+                    <button type="button" class="fh-modal-btn fh-modal-btn-danger" disabled="@_busy" @onclick="DeleteAsync">Delete</button>
+                    <button type="button" class="fh-modal-btn fh-modal-btn-secondary" disabled="@_busy" @onclick="CancelDelete">Cancel</button>
+                }
+                else if (_editing)
+                {
+                    <button type="button" class="fh-modal-btn fh-modal-btn-primary" disabled="@_busy" @onclick="SaveAsync">Save</button>
+                    <button type="button" class="fh-modal-btn fh-modal-btn-secondary" disabled="@_busy" @onclick="CancelEdit">Cancel</button>
+                }
+                else
+                {
+                    <button type="button" class="fh-modal-btn fh-modal-btn-primary" @onclick="StartEdit">Edit</button>
+                    <button type="button" class="fh-modal-btn fh-modal-btn-danger" @onclick="StartDelete">Delete</button>
+                }
+            </footer>
+        </section>
+    </div>
+}
+
+@code {
+    private static readonly string[] _eventTypes = Enum.GetNames<CalendarEventType>();
+
+    [Parameter] public bool IsOpen { get; set; }
+    [Parameter] public CalendarEventDto? Event { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private IReadOnlyList<FamilyMemberDto> _members = [];
+    private Guid? _loadedEventId;
+    private bool _editing;
+    private bool _confirmDelete;
+    private bool _busy;
+    private string? _error;
+
+    private string _editTitle = "";
+    private string? _editDescription;
+    private bool _editAllDay;
+    private DateOnly _editStartDate;
+    private DateOnly _editEndDate;
+    private DateTime _editStartLocal;
+    private DateTime _editEndLocal;
+    private string _editEventType = nameof(CalendarEventType.FamilyEvent);
+    private string _editFamilyMemberName = "";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Event is null || Event.Id == _loadedEventId)
+            return;
+
+        _loadedEventId = Event.Id;
+        _editing = false;
+        _confirmDelete = false;
+        _error = null;
+        _members = await VaultService.GetFamilyMembersAsync();
+        LoadEditForm(Event);
+    }
+
+    private void LoadEditForm(CalendarEventDto evt)
+    {
+        _editTitle = evt.Title;
+        _editDescription = evt.Description;
+        _editAllDay = evt.AllDay;
+        _editEventType = evt.EventType;
+        _editFamilyMemberName = evt.FamilyMemberName ?? "";
+
+        var startUk = FamilyUiHelpers.ToUkLocal(evt.StartUtc);
+        var endUk = FamilyUiHelpers.ToUkLocal(evt.EndUtc);
+        _editStartDate = DateOnly.FromDateTime(startUk);
+        _editEndDate = DateOnly.FromDateTime(endUk <= startUk ? startUk : endUk.AddSeconds(-1));
+        _editStartLocal = startUk;
+        _editEndLocal = endUk;
+    }
+
+    private void StartEdit()
+    {
+        if (Event is not null)
+            LoadEditForm(Event);
+        _editing = true;
+        _confirmDelete = false;
+        _error = null;
+    }
+
+    private void CancelEdit()
+    {
+        _editing = false;
+        _error = null;
+        if (Event is not null)
+            LoadEditForm(Event);
+    }
+
+    private void StartDelete()
+    {
+        _confirmDelete = true;
+        _editing = false;
+        _error = null;
+    }
+
+    private void CancelDelete() => _confirmDelete = false;
+
+    private async Task SaveAsync()
+    {
+        if (Event is null || string.IsNullOrWhiteSpace(_editTitle))
+        {
+            _error = "Title is required.";
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            DateTime startUtc;
+            DateTime endUtc;
+
+            if (_editAllDay)
+            {
+                if (_editEndDate < _editStartDate)
+                {
+                    _error = "End date must be on or after start date.";
+                    return;
+                }
+
+                startUtc = _editStartDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+                endUtc = _editEndDate.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+            }
+            else
+            {
+                if (_editEndLocal <= _editStartLocal)
+                {
+                    _error = "End time must be after start time.";
+                    return;
+                }
+
+                startUtc = FamilyUiHelpers.FromUkLocal(_editStartLocal);
+                endUtc = FamilyUiHelpers.FromUkLocal(_editEndLocal);
+            }
+
+            var updated = await CalendarService.UpdateAsync(new UpdateCalendarEventRequest(
+                Event.Id,
+                _editTitle.Trim(),
+                string.IsNullOrWhiteSpace(_editDescription) ? null : _editDescription.Trim(),
+                startUtc,
+                endUtc,
+                _editAllDay,
+                _editEventType,
+                string.IsNullOrWhiteSpace(_editFamilyMemberName) ? null : _editFamilyMemberName));
+
+            if (updated is null)
+            {
+                _error = "Event could not be updated.";
+                return;
+            }
+
+            _editing = false;
+            await OnChanged.InvokeAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (Event is null)
+            return;
+
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            var deleted = await CalendarService.DeleteAsync(Event.Id);
+            if (!deleted)
+            {
+                _error = "Event could not be deleted.";
+                return;
+            }
+
+            _confirmDelete = false;
+            await OnChanged.InvokeAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task HandleClose()
+    {
+        if (_busy)
+            return;
+
+        _editing = false;
+        _confirmDelete = false;
+        _error = null;
+        await OnClose.InvokeAsync();
+    }
+}

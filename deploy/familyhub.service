@@ -1,0 +1,14 @@
+[Unit]
+Description=Family Hub (binta.midhun.info)
+After=network.target
+
+[Service]
+WorkingDirectory=/var/www/familyhub
+ExecStart=/usr/bin/dotnet /var/www/familyhub/FamilyHub.Web.dll
+EnvironmentFile=/etc/familyhub.env
+Restart=always
+RestartSec=10
+User=www-data
+
+[Install]
+WantedBy=multi-user.target

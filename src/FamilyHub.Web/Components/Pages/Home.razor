@@ -1,0 +1,258 @@
+﻿@page "/"
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@inject ICalendarService CalendarService
+@inject IShoppingListService ShoppingListService
+@inject IMealPlannerService MealPlannerService
+@inject IFamilyVaultService VaultService
+@inject IWeatherService WeatherService
+@inject ICurrentUserService CurrentUser
+@inject NavigationManager Navigation
+@implements IDisposable
+
+<PageTitle>Dashboard - Family Hub</PageTitle>
+
+<div class="fh-page">
+    <header class="fh-page-header">
+        <div class="fh-header-top">
+            <div class="fh-page-header-text">
+                <h1 class="fh-page-title">@_familyTitle</h1>
+                <p class="fh-page-subtitle">@_todayUk.ToString("dddd, d MMMM")</p>
+            </div>
+            <div class="fh-clock-pill">@_clockText</div>
+        </div>
+        <section class="fh-weather-card fh-weather-inline @(_weather.IsWindy ? "is-windy" : "")">
+            <div class="fh-weather-animation @GetWeatherAnimationClass(_weather)" aria-hidden="true"></div>
+            <div class="fh-weather-details">
+                @if (_weather.HasAddress)
+                {
+                    <div class="fh-weather-location">@_weather.HomeAddress</div>
+                }
+                @if (!_weather.HasAddress)
+                {
+                    <div class="fh-weather-hint">Add home address in Settings</div>
+                }
+                else if (_weather.HasWeather)
+                {
+                    <div class="fh-weather-summary">
+                        @_weather.Summary · @_weather.TemperatureC!.Value.ToString("0")°C
+                        @if (_weather.IsWindy && _weather.WindSpeedKmh is double wind)
+                        {
+                            <span> · Wind @wind.ToString("0") km/h</span>
+                        }
+                    </div>
+                }
+                else
+                {
+                    <div class="fh-weather-hint">@_weather.Summary</div>
+                }
+            </div>
+        </section>
+    </header>
+
+    <section class="fh-family-bar">
+        @foreach (var member in _members)
+        {
+            <div class="fh-family-chip">
+                <span class="fh-avatar" style="background:@FamilyUiHelpers.GetMemberColor(member.Name)">
+                    @FamilyUiHelpers.GetInitials(member.Name)
+                </span>
+                <span class="fh-family-name">@member.Name</span>
+            </div>
+        }
+    </section>
+
+    @if (_todayEvents.Count > 0)
+    {
+        <section class="fh-today-group">
+            <div class="fh-today-group-header">
+                <h2 class="fh-today-heading">Today</h2>
+                <span class="fh-today-date">@_todayUk.ToString("dddd, d MMMM")</span>
+            </div>
+            <div class="fh-today-group-body">
+                @foreach (var evt in _todayEvents)
+                {
+                    <button type="button" class="fh-event-block fh-event-block-btn" @onclick="() => OpenEventDetails(evt)" style="background:@FamilyUiHelpers.GetMemberColor(evt.FamilyMemberName ?? FamilyUiHelpers.MemberFromTitle(evt.Title))">
+                        <div class="fh-event-title">@evt.Title</div>
+                        <div class="fh-event-time">@FamilyUiHelpers.FormatEventTime(evt)</div>
+                        <div class="fh-event-footer">
+                            <span class="fh-event-avatar">@FamilyUiHelpers.GetInitials(evt.FamilyMemberName ?? FamilyUiHelpers.MemberFromTitle(evt.Title))</span>
+                        </div>
+                    </button>
+                }
+            </div>
+        </section>
+    }
+
+    <section class="fh-today-group fh-week-group">
+        <div class="fh-today-group-header">
+            <h2 class="fh-today-heading">This Week</h2>
+            <span class="fh-today-date">@_weekStart.ToString("d MMM") – @_weekStart.AddDays(6).ToString("d MMM")</span>
+        </div>
+        <div class="fh-today-group-body fh-week-group-body">
+            <div class="fh-week-scroll">
+                @foreach (var day in FamilyUiHelpers.GetWeekDays(_weekStart))
+                {
+                    var isTodayColumn = day == _todayUk;
+                    var dayEvents = FamilyUiHelpers.EventsForDay(_weekEvents, day).ToList();
+                    var meal = _meals.FirstOrDefault(m => m.DayOfWeek == day.DayOfWeek);
+                    <article class="fh-day-card @(isTodayColumn ? "is-today" : "")">
+                        <div class="fh-day-card-header">
+                            <span class="fh-day-name">@FamilyUiHelpers.FormatDayLabel(day, _todayUk)</span>
+                            <span class="fh-day-date">@day.Day</span>
+                        </div>
+                        @if (meal is not null)
+                        {
+                            <div class="fh-meal-pill">@meal.MealName</div>
+                        }
+                        @foreach (var evt in dayEvents.Take(4))
+                        {
+                            var memberName = evt.FamilyMemberName ?? FamilyUiHelpers.MemberFromTitle(evt.Title);
+                            <button type="button" class="fh-event-block fh-event-block-btn" @onclick="() => OpenEventDetails(evt)" style="background:@FamilyUiHelpers.GetMemberColor(memberName)">
+                                <div class="fh-event-title">@evt.Title</div>
+                                <div class="fh-event-time">@FamilyUiHelpers.FormatEventTimeShort(evt)</div>
+                            </button>
+                        }
+                        @if (dayEvents.Count == 0)
+                        {
+                            <div class="fh-empty-day">No events</div>
+                        }
+                    </article>
+                }
+            </div>
+        </div>
+    </section>
+
+    <div class="fh-dashboard-grid">
+        <section class="fh-today-group fh-widget-group">
+            <div class="fh-today-group-header">
+                <h2 class="fh-today-heading">Shopping List</h2>
+            </div>
+            <div class="fh-today-group-body fh-widget-group-body">
+                @if (_shopping.Count == 0)
+                {
+                    <div class="fh-page-subtitle">List is empty.</div>
+                }
+                else
+                {
+                    <div class="fh-chip-row">
+                        @foreach (var item in _shopping.Take(8))
+                        {
+                            <span class="fh-chip">@item.Name</span>
+                        }
+                    </div>
+                }
+                <a class="fh-link-btn" href="/shopping">View all</a>
+            </div>
+        </section>
+
+        <section class="fh-today-group fh-widget-group">
+            <div class="fh-today-group-header">
+                <h2 class="fh-today-heading">Meal Planner</h2>
+            </div>
+            <div class="fh-today-group-body fh-widget-group-body">
+                @foreach (var meal in _meals)
+                {
+                    <div class="fh-meal-row">
+                        <span>@meal.DayOfWeek</span>
+                        <strong>@meal.MealName</strong>
+                    </div>
+                }
+                <a class="fh-link-btn" href="/meals">Edit meals</a>
+            </div>
+        </section>
+    </div>
+</div>
+<EventDetailsModal IsOpen="@_showEventModal" Event="@_selectedEvent" OnClose="CloseEventDetails" OnChanged="HandleEventChangedAsync" />
+
+@code {
+    private IReadOnlyList<CalendarEventDto> _weekEvents = [];
+    private IReadOnlyList<ShoppingItemDto> _shopping = [];
+    private IReadOnlyList<MealPlanDto> _meals = [];
+    private IReadOnlyList<FamilyMemberDto> _members = [];
+    private List<CalendarEventDto> _todayEvents = [];
+    private DateOnly _todayUk;
+    private DateOnly _weekStart;
+    private string _clockText = "";
+    private string _familyTitle = "Family Hub";
+    private WeatherSnapshotDto _weather = new(null, null, null, string.Empty, "none", null, false);
+    private Timer? _clockTimer;
+    private bool _showEventModal;
+    private CalendarEventDto? _selectedEvent;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Navigation.LocationChanged += OnLocationChanged;
+        _todayUk = DateOnly.FromDateTime(FamilyUiHelpers.ToUkLocal(DateTime.UtcNow));
+        _weekStart = FamilyUiHelpers.GetWeekStart(_todayUk);
+        UpdateClock();
+        await ReloadWeekEventsAsync();
+        _shopping = await ShoppingListService.GetActiveAsync();
+        _meals = await MealPlannerService.GetWeekAsync();
+        _members = await VaultService.GetFamilyMembersAsync();
+        _weather = await WeatherService.GetCurrentAsync() ?? _weather;
+
+        var displayName = CurrentUser.DisplayName?.Trim();
+        if (!string.IsNullOrWhiteSpace(displayName))
+            _familyTitle = $"{displayName.Split(' ')[0]} Family";
+
+        _clockTimer = new Timer(_ =>
+        {
+            _todayUk = DateOnly.FromDateTime(FamilyUiHelpers.ToUkLocal(DateTime.UtcNow));
+            UpdateClock();
+            InvokeAsync(StateHasChanged);
+        }, null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30));
+    }
+
+    private async void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        var path = new Uri(e.Location).AbsolutePath.TrimEnd('/');
+        if (path is not ("" or "/"))
+            return;
+
+        _todayUk = DateOnly.FromDateTime(FamilyUiHelpers.ToUkLocal(DateTime.UtcNow));
+        _weekStart = FamilyUiHelpers.GetWeekStart(_todayUk);
+        await ReloadWeekEventsAsync();
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task ReloadWeekEventsAsync()
+    {
+        var from = _weekStart.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+        var to = _weekStart.AddDays(7).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+        _weekEvents = FamilyUiHelpers.DeduplicateEvents(await CalendarService.GetEventsAsync(from, to));
+        _todayEvents = FamilyUiHelpers.EventsForDay(_weekEvents, _todayUk).ToList();
+    }
+
+    private void UpdateClock() =>
+        _clockText = FamilyUiHelpers.ToUkLocal(DateTime.UtcNow).ToString("h:mm tt");
+
+    private static string GetWeatherAnimationClass(WeatherSnapshotDto weather) =>
+        weather.HasWeather ? weather.WeatherKind : weather.HasAddress ? "locating" : "none";
+
+    private void OpenEventDetails(CalendarEventDto evt)
+    {
+        _selectedEvent = evt;
+        _showEventModal = true;
+    }
+
+    private Task CloseEventDetails()
+    {
+        _showEventModal = false;
+        _selectedEvent = null;
+        return Task.CompletedTask;
+    }
+
+    private async Task HandleEventChangedAsync()
+    {
+        _showEventModal = false;
+        _selectedEvent = null;
+        await ReloadWeekEventsAsync();
+    }
+
+    public void Dispose()
+    {
+        Navigation.LocationChanged -= OnLocationChanged;
+        _clockTimer?.Dispose();
+    }
+}

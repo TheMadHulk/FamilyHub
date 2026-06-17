@@ -1,0 +1,238 @@
+@page "/calendar"
+@rendermode InteractiveServer
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@inject ICalendarService CalendarService
+@inject IFamilyVaultService VaultService
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+@implements IAsyncDisposable
+
+<PageTitle>Calendar - Family Hub</PageTitle>
+
+<div class="fh-page">
+    <header class="fh-page-header fh-page-header-compact">
+        <div class="fh-page-header-text">
+            <h1 class="fh-page-title">Family Calendar</h1>
+        </div>
+    </header>
+
+    <section class="fh-family-bar">
+        @foreach (var member in _members)
+        {
+            <div class="fh-family-chip">
+                <span class="fh-avatar" style="background:@FamilyUiHelpers.GetMemberColor(member.Name)">
+                    @FamilyUiHelpers.GetInitials(member.Name)
+                </span>
+                <span class="fh-family-name">@member.Name</span>
+            </div>
+        }
+    </section>
+
+    <section class="fh-today-group fh-month-group">
+        <div class="fh-today-group-header fh-month-toolbar">
+            <div class="fh-month-toolbar-main">
+                <h2 class="fh-today-heading">Month:</h2>
+                <span class="fh-month-title">@_subtitle</span>
+            </div>
+            <div class="fh-week-nav fh-month-nav">
+                <button type="button" class="fh-icon-btn fh-month-icon-btn" @onclick="CalendarPrev" aria-label="Previous month">‹</button>
+                <button type="button" class="fh-icon-btn fh-month-icon-btn" @onclick="CalendarToday" aria-label="Today">•</button>
+                <button type="button" class="fh-icon-btn fh-month-icon-btn" @onclick="CalendarNext" aria-label="Next month">›</button>
+            </div>
+        </div>
+        <div class="fh-today-group-body fh-month-body">
+            <div id="family-calendar" class="fh-fullcalendar @(IsDarkMode ? "is-dark" : "is-light")"></div>
+        </div>
+    </section>
+</div>
+<EventDetailsModal IsOpen="@_showEventModal" Event="@_selectedEvent" OnClose="CloseEventDetails" OnChanged="HandleEventChangedAsync" />
+
+@code {
+    private const string CalendarElementId = "family-calendar";
+
+    [CascadingParameter(Name = "IsDarkMode")]
+    public bool IsDarkMode { get; set; }
+
+    private IReadOnlyList<CalendarEventDto> _monthEvents = [];
+    private IReadOnlyList<FamilyMemberDto> _members = [];
+    private string _subtitle = "";
+    private bool _dataReady;
+    private bool _needsCalendarInit = true;
+    private bool _lastDarkMode;
+    private bool _themeRefreshPending;
+    private bool _showEventModal;
+    private CalendarEventDto? _selectedEvent;
+    private DotNetObjectReference<Calendar>? _dotNetRef;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Navigation.LocationChanged += OnLocationChanged;
+        _lastDarkMode = IsDarkMode;
+        _subtitle = FamilyUiHelpers.ToUkLocal(DateTime.UtcNow).ToString("MMMM yyyy");
+        _members = await VaultService.GetFamilyMembersAsync();
+        await LoadEventsAsync();
+        _dataReady = true;
+    }
+
+    private async void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        var path = new Uri(e.Location).AbsolutePath.TrimEnd('/');
+        if (!path.Equals("/calendar", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        await LoadEventsAsync();
+        if (_dataReady)
+        {
+            _needsCalendarInit = true;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    protected override Task OnParametersSetAsync()
+    {
+        if (_dataReady && _lastDarkMode != IsDarkMode)
+        {
+            _lastDarkMode = IsDarkMode;
+            _themeRefreshPending = true;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_dataReady)
+            return;
+
+        if (_needsCalendarInit || _themeRefreshPending)
+        {
+            _dotNetRef ??= DotNetObjectReference.Create(this);
+            var success = await JS.InvokeAsync<bool>(
+                "familyHubCalendar.init", CalendarElementId, BuildFullCalendarEvents(), _dotNetRef);
+            if (success)
+            {
+                _needsCalendarInit = false;
+                _themeRefreshPending = false;
+            }
+        }
+    }
+
+    private async Task LoadEventsAsync()
+    {
+        var monthFrom = DateTime.UtcNow.AddMonths(-1);
+        var monthTo = DateTime.UtcNow.AddMonths(3);
+        _monthEvents = FamilyUiHelpers.DeduplicateEvents(await CalendarService.GetEventsAsync(monthFrom, monthTo));
+    }
+
+    private object[] BuildFullCalendarEvents()
+    {
+        var from = FamilyUiHelpers.ToUkDate(monthFromUtc());
+        var to = FamilyUiHelpers.ToUkDate(monthToUtc());
+        var seen = new HashSet<Guid>();
+        var display = new List<CalendarEventDto>();
+
+        for (var day = from; day <= to; day = day.AddDays(1))
+        {
+            foreach (var evt in FamilyUiHelpers.EventsForDay(_monthEvents, day))
+            {
+                if (seen.Add(evt.Id))
+                    display.Add(evt);
+            }
+        }
+
+        return display.Select(ToFullCalendarEvent).ToArray();
+    }
+
+    private static DateOnly ToUtcDate(DateTime value) =>
+        DateOnly.FromDateTime(DateTime.SpecifyKind(value, DateTimeKind.Utc));
+
+    private static object ToFullCalendarEvent(CalendarEventDto e)
+    {
+        var color = FamilyUiHelpers.GetEventColor(e);
+
+        if (e.AllDay)
+        {
+            // All-day events are stored as UTC day boundaries; keeping them in UTC
+            // avoids BST/DST shifting that made events spill into the next day.
+            var startDay = ToUtcDate(e.StartUtc);
+            var endInclusive = ToUtcDate(
+                e.EndUtc <= e.StartUtc ? e.StartUtc : e.EndUtc.AddSeconds(-1));
+            return new
+            {
+                id = e.Id.ToString(),
+                title = e.Title,
+                start = startDay.ToString("yyyy-MM-dd"),
+                end = endInclusive.AddDays(1).ToString("yyyy-MM-dd"),
+                allDay = true,
+                display = "block",
+                backgroundColor = color,
+                borderColor = color,
+                textColor = "#ffffff"
+            };
+        }
+
+        return new
+        {
+            id = e.Id.ToString(),
+            title = e.Title,
+            start = e.StartUtc.ToString("o"),
+            end = e.EndUtc.ToString("o"),
+            allDay = false,
+            display = "block",
+            backgroundColor = color,
+            borderColor = color,
+            textColor = "#ffffff"
+        };
+    }
+
+    private static DateTime monthFromUtc() => DateTime.UtcNow.AddMonths(-1);
+    private static DateTime monthToUtc() => DateTime.UtcNow.AddMonths(3);
+
+    private async Task CalendarPrev() => await NavigateCalendarAsync("familyHubCalendar.prev");
+
+    private async Task CalendarNext() => await NavigateCalendarAsync("familyHubCalendar.next");
+
+    private async Task CalendarToday() => await NavigateCalendarAsync("familyHubCalendar.today");
+
+    private async Task NavigateCalendarAsync(string method)
+    {
+        var title = await JS.InvokeAsync<string>(method, CalendarElementId);
+        if (!string.IsNullOrWhiteSpace(title))
+            _subtitle = title;
+    }
+
+    [JSInvokable]
+    public Task OnCalendarEventClick(string eventId)
+    {
+        if (Guid.TryParse(eventId, out var id))
+            _selectedEvent = _monthEvents.FirstOrDefault(e => e.Id == id);
+        else
+            _selectedEvent = null;
+
+        _showEventModal = _selectedEvent is not null;
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
+    private Task CloseEventDetails()
+    {
+        _showEventModal = false;
+        _selectedEvent = null;
+        return Task.CompletedTask;
+    }
+
+    private async Task HandleEventChangedAsync()
+    {
+        _showEventModal = false;
+        _selectedEvent = null;
+        await LoadEventsAsync();
+        await JS.InvokeAsync<bool>("familyHubCalendar.setEvents", CalendarElementId, BuildFullCalendarEvents());
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        Navigation.LocationChanged -= OnLocationChanged;
+        _dotNetRef?.Dispose();
+        return ValueTask.CompletedTask;
+    }
+}

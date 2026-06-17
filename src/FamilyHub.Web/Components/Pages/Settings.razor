@@ -1,0 +1,182 @@
+@page "/settings"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@inject IGoogleCalendarService GoogleCalendarService
+@inject IRotaService RotaService
+@inject IFamilyVaultService VaultService
+@inject IFamilySettingsService FamilySettingsService
+@inject ICurrentUserService CurrentUser
+@inject ISnackbar Snackbar
+@rendermode InteractiveServer
+
+<PageTitle>Settings - Family Hub</PageTitle>
+
+<MudText Typo="Typo.h4" Class="mb-4">Settings</MudText>
+
+<MudPaper Class="pa-4 mb-4" Elevation="2">
+    <MudText Typo="Typo.h6" Class="mb-2">Home Location</MudText>
+    <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3">
+        Used for weather on the dashboard. You can also set this via AI chat.
+    </MudText>
+    <MudTextField @bind-Value="_homeAddress" Label="Home address" Variant="Variant.Outlined" Class="mb-3"
+                  Placeholder="e.g. London, UK" />
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveHomeAddressAsync">Save address</MudButton>
+</MudPaper>
+
+<MudPaper Class="pa-4 mb-4" Elevation="2">
+    <MudText Typo="Typo.h6" Class="mb-2">Google Calendar</MudText>
+    <MudText Class="mb-2">
+        Status: @(_googleConnected ? "Connected" : "Not connected — sign in with Google and grant calendar scope")
+    </MudText>
+    <MudText Typo="Typo.body2" Color="Color.Secondary">
+        Events marked for sync (appointments, leave, birthdays, etc.) are pushed to Google Calendar every 15 minutes.
+    </MudText>
+</MudPaper>
+
+<MudPaper Class="pa-4 mb-4" Elevation="2">
+    <MudText Typo="Typo.h6" Class="mb-2">NHS Rota Import</MudText>
+    <MudText Class="mb-2">Upload CSV or Excel (.xlsx) rota files for Binta only.</MudText>
+    <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-4">Only rows with valid header/value pairs are imported. Duplicate shifts in the same file are ignored.</MudText>
+
+    <InputFile id="rotaFileInput" OnChange="OnRotaFileSelected" accept=".csv,.xlsx" class="d-none" />
+    <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center" Class="mb-2">
+        <MudButton HtmlTag="label"
+                   Variant="Variant.Outlined"
+                   Color="Color.Primary"
+                   StartIcon="@Icons.Material.Filled.AttachFile"
+                   for="rotaFileInput">
+            Choose file
+        </MudButton>
+        <MudButton Variant="Variant.Filled"
+                   Color="Color.Primary"
+                   StartIcon="@Icons.Material.Filled.Upload"
+                   Disabled="@(_selectedFile is null || _importing)"
+                   OnClick="ProcessRotaUploadAsync">
+            @(_importing ? "Importing..." : "Import rota")
+        </MudButton>
+        <MudButton Variant="Variant.Outlined"
+                   Color="Color.Error"
+                   StartIcon="@Icons.Material.Filled.DeleteSweep"
+                   Disabled="@_importing"
+                   OnClick="ClearUploadedShiftsAsync">
+            Clear uploaded shifts
+        </MudButton>
+    </MudStack>
+
+    @if (!string.IsNullOrEmpty(_selectedFileName))
+    {
+        <MudText Typo="Typo.body2" Color="Color.Secondary">Selected: @_selectedFileName</MudText>
+    }
+
+    @if (_importing)
+    {
+        <MudProgressLinear Color="Color.Primary" Value="@_uploadProgressPercent" Class="mt-3" />
+        <MudText Typo="Typo.caption" Color="Color.Secondary">Uploading/importing... @_uploadProgressPercent%</MudText>
+    }
+
+    @if (_lastImportCount > 0)
+    {
+        <MudAlert Severity="Severity.Success" Class="mt-2">Imported @_lastImportCount shifts.</MudAlert>
+    }
+</MudPaper>
+
+<MudPaper Class="pa-4" Elevation="2">
+    <MudText Typo="Typo.h6" Class="mb-2">Vault PIN</MudText>
+    <MudTextField @bind-Value="_currentPin" Label="Current PIN" InputType="InputType.Password" Variant="Variant.Outlined" Class="mb-2" />
+    <MudTextField @bind-Value="_newPin" Label="New PIN" InputType="InputType.Password" Variant="Variant.Outlined" Class="mb-2" />
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ChangePinAsync">Update PIN</MudButton>
+</MudPaper>
+
+@code {
+    private bool _googleConnected;
+    private int _lastImportCount;
+    private string _currentPin = "";
+    private string _newPin = "";
+    private IBrowserFile? _selectedFile;
+    private string? _selectedFileName;
+    private bool _importing;
+    private int _uploadProgressPercent;
+    private string _homeAddress = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        var userId = await CurrentUser.GetUserIdAsync();
+        if (userId.HasValue)
+            _googleConnected = await GoogleCalendarService.IsConnectedAsync(userId.Value);
+
+        var settings = await FamilySettingsService.GetAsync();
+        _homeAddress = settings.HomeAddress;
+    }
+
+    private Task OnRotaFileSelected(InputFileChangeEventArgs e)
+    {
+        _selectedFile = e.File;
+        _selectedFileName = e.File?.Name;
+        _lastImportCount = 0;
+        return Task.CompletedTask;
+    }
+
+    private async Task ProcessRotaUploadAsync()
+    {
+        if (_selectedFile is null) return;
+
+        _importing = true;
+        _uploadProgressPercent = 0;
+        try
+        {
+            var userId = await CurrentUser.GetUserIdAsync();
+            await using var stream = _selectedFile.OpenReadStream(maxAllowedSize: 10 * 1024 * 1024);
+            using var ms = new MemoryStream();
+            var buffer = new byte[81920];
+            long totalRead = 0;
+            int read;
+            while ((read = await stream.ReadAsync(buffer)) > 0)
+            {
+                await ms.WriteAsync(buffer.AsMemory(0, read));
+                totalRead += read;
+                if (_selectedFile.Size > 0)
+                {
+                    _uploadProgressPercent = (int)Math.Clamp(totalRead * 100 / _selectedFile.Size, 0, 95);
+                    await InvokeAsync(StateHasChanged);
+                }
+            }
+            ms.Position = 0;
+            _lastImportCount = await RotaService.ImportAsync(ms, _selectedFile.Name, userId);
+            _uploadProgressPercent = 100;
+            Snackbar.Add($"Imported {_lastImportCount} shifts. Open Dashboard and Calendar to refresh.", Severity.Success);
+        }
+        finally
+        {
+            _importing = false;
+        }
+    }
+
+    private async Task ClearUploadedShiftsAsync()
+    {
+        var deleted = await RotaService.ClearImportedShiftsAsync();
+        _lastImportCount = 0;
+        Snackbar.Add(deleted > 0 ? $"Cleared {deleted} uploaded shifts." : "No uploaded shifts found to clear.", Severity.Info);
+    }
+
+    private async Task SaveHomeAddressAsync()
+    {
+        await FamilySettingsService.SetHomeAddressAsync(_homeAddress);
+        Snackbar.Add("Home address saved.", Severity.Success);
+    }
+
+    private async Task ChangePinAsync()
+    {
+        var userId = await CurrentUser.GetUserIdAsync();
+        if (userId is null || _newPin.Length < 4 || _currentPin.Length < 4) return;
+        var validCurrentPin = await VaultService.VerifyPinAsync(userId.Value, _currentPin);
+        if (!validCurrentPin)
+        {
+            Snackbar.Add("Current PIN is incorrect.", Severity.Error);
+            return;
+        }
+
+        await VaultService.SetPinAsync(userId.Value, _newPin);
+        _currentPin = "";
+        _newPin = "";
+        Snackbar.Add("PIN updated.", Severity.Success);
+    }
+}

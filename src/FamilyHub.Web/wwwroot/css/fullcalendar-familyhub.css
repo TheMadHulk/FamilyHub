@@ -1,0 +1,128 @@
+/* Family Hub FullCalendar — loaded after Mud + FullCalendar CDN */
+
+#family-calendar {
+    min-height: 520px;
+    border-radius: 0;
+    padding: 0;
+    overflow: hidden;
+    background: #ffffff;
+}
+
+#family-calendar.is-dark {
+    background: #1a1f2e;
+}
+
+#family-calendar.is-dark .fc,
+#family-calendar.is-dark .fc-view,
+#family-calendar.is-dark .fc-view-harness,
+#family-calendar.is-dark .fc-view-harness-active,
+#family-calendar.is-dark .fc-scrollgrid,
+#family-calendar.is-dark .fc-scrollgrid table,
+#family-calendar.is-dark .fc-scrollgrid-sync-table,
+#family-calendar.is-dark .fc-scroller-harness,
+#family-calendar.is-dark .fc-scroller,
+#family-calendar.is-dark .fc-daygrid-body,
+#family-calendar.is-dark .fc-col-header,
+#family-calendar.is-dark .fc-col-header-cell,
+#family-calendar.is-dark .fc-scrollgrid-section-header > *,
+#family-calendar.is-dark .fc-scrollgrid-section-body > * {
+    background-color: #1a1f2e;
+}
+
+#family-calendar.is-dark .fc-col-header-cell {
+    background-color: #252b3b !important;
+}
+
+#family-calendar.is-dark .fc-scrollgrid,
+#family-calendar.is-dark .fc-scrollgrid td,
+#family-calendar.is-dark .fc-scrollgrid th,
+#family-calendar.is-dark .fc-theme-standard td,
+#family-calendar.is-dark .fc-theme-standard th {
+    border-color: #0b1220 !important;
+    border-width: 1px;
+}
+
+#family-calendar.is-dark .fc-theme-standard .fc-scrollgrid {
+    border: 1px solid #0b1220 !important;
+}
+
+#family-calendar.is-dark .fc-col-header-cell:last-child,
+#family-calendar.is-dark .fc-daygrid-day:last-child,
+#family-calendar.is-dark .fc-scrollgrid-section-header td:last-child,
+#family-calendar.is-dark .fc-scrollgrid-section-body td:last-child {
+    border-right-color: #0b1220 !important;
+}
+
+#family-calendar.is-light .fc-scrollgrid,
+#family-calendar.is-light .fc-scrollgrid td,
+#family-calendar.is-light .fc-scrollgrid th {
+    border-color: #111827;
+    border-width: 1px;
+}
+
+#family-calendar .fc-event-title,
+#family-calendar .fc-event-time {
+    color: #ffffff;
+}
+
+#family-calendar .fc-toolbar-title,
+#family-calendar .fc-col-header-cell-cushion,
+#family-calendar .fc-daygrid-day-number {
+    color: #111827 !important;
+    text-decoration: none !important;
+    font-weight: 700;
+}
+
+#family-calendar .fc-day-other .fc-daygrid-day-number {
+    color: #6b7280 !important;
+}
+
+#family-calendar.is-dark .fc {
+    --fc-page-bg-color: #1a1f2e;
+    --fc-neutral-bg-color: #252b3b;
+    --fc-today-bg-color: #3b3520;
+    --fc-border-color: #0b1220;
+    --fc-button-bg-color: #312e81;
+    --fc-button-border-color: #4338ca;
+    --fc-button-text-color: #e0e7ff;
+    --fc-button-active-bg-color: #6366f1;
+    color: #f8fafc;
+}
+
+#family-calendar.is-light .fc {
+    --fc-page-bg-color: #ffffff;
+    --fc-neutral-bg-color: #f3f4f6;
+    --fc-today-bg-color: #fff7d6;
+    --fc-border-color: #111827;
+    --fc-button-bg-color: #eef2ff;
+    --fc-button-border-color: #c7d2fe;
+    --fc-button-text-color: #3730a3;
+    --fc-button-active-bg-color: #6366f1;
+    color: #111827;
+}
+
+#family-calendar.is-dark .fc-toolbar-title,
+#family-calendar.is-dark .fc-col-header-cell-cushion,
+#family-calendar.is-dark .fc-daygrid-day-number {
+    color: #f8fafc !important;
+}
+
+#family-calendar.is-dark .fc-day-other .fc-daygrid-day-number {
+    color: #9ca3af !important;
+}
+
+#family-calendar.is-dark .fc-col-header-cell {
+    background: #252b3b;
+}
+
+#family-calendar.is-dark .fc-daygrid-day-frame {
+    background: #1a1f2e;
+}
+
+#family-calendar.is-light .fc-col-header-cell {
+    background: #f3f4f6;
+}
+
+#family-calendar.is-light .fc-daygrid-day-frame {
+    background: #ffffff;
+}

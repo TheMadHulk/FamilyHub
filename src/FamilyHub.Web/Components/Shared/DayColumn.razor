@@ -1,0 +1,57 @@
+@namespace FamilyHub.Web.Components.Shared
+
+@if (ListMode)
+{
+    <article class="fh-list-day @(Day == Today ? "is-today" : "")">
+        <div class="fh-list-day-header">
+            <span class="fh-list-day-title">@FamilyUiHelpers.FormatDayLabel(Day, Today)</span>
+            <span class="fh-day-date">@Day.Day</span>
+        </div>
+        @foreach (var evt in DayEvents)
+        {
+            var memberName = evt.FamilyMemberName ?? FamilyUiHelpers.MemberFromTitle(evt.Title);
+            <div class="fh-event-block" style="background:@FamilyUiHelpers.GetMemberColor(memberName)">
+                <div class="fh-event-title">@evt.Title</div>
+                <div class="fh-event-time">@FamilyUiHelpers.FormatEventTimeShort(evt)</div>
+                <div class="fh-event-footer">
+                    <span class="fh-event-avatar">@FamilyUiHelpers.GetInitials(evt.FamilyMemberName)</span>
+                </div>
+            </div>
+        }
+        @if (!DayEvents.Any())
+        {
+            <div class="fh-empty-day">No events</div>
+        }
+    </article>
+}
+else
+{
+    <article class="fh-day-card @(Day == Today ? "is-today" : "")">
+        <div class="fh-day-card-header">
+            <span class="fh-day-name">@Day.ToString("ddd")</span>
+            <span class="fh-day-date">@Day.Day</span>
+        </div>
+        @foreach (var evt in DayEvents)
+        {
+            var memberName = evt.FamilyMemberName ?? FamilyUiHelpers.MemberFromTitle(evt.Title);
+            <div class="fh-event-block" style="background:@FamilyUiHelpers.GetMemberColor(memberName)">
+                <div class="fh-event-title">@evt.Title</div>
+                <div class="fh-event-time">@FamilyUiHelpers.FormatEventTimeShort(evt)</div>
+            </div>
+        }
+        @if (!DayEvents.Any())
+        {
+            <div class="fh-empty-day">No events</div>
+        }
+    </article>
+}
+
+@code {
+    [Parameter] public DateOnly Day { get; set; }
+    [Parameter] public DateOnly Today { get; set; }
+    [Parameter] public IReadOnlyList<CalendarEventDto> Events { get; set; } = [];
+    [Parameter] public bool ListMode { get; set; }
+
+    private IEnumerable<CalendarEventDto> DayEvents =>
+        FamilyUiHelpers.EventsForDay(Events, Day);
+}

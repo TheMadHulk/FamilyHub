@@ -1,0 +1,23 @@
+## Build
+bin/
+obj/
+out/
+publish/
+
+## IDE
+.vs/
+.vscode/
+*.user
+*.suo
+
+## Secrets
+.env
+appsettings.*.local.json
+**/appsettings.Development.json
+
+## OS
+Thumbs.db
+.DS_Store
+
+## Docker
+.pgdata/

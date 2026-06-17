@@ -1,0 +1,560 @@
+@page "/chat"
+
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+
+@inject IAiService AiService
+
+@inject ICurrentUserService CurrentUser
+
+@rendermode InteractiveServer
+
+
+
+<PageTitle>AI Chat - Family Hub</PageTitle>
+
+
+
+<MudGrid Class="fh-chat-layout">
+
+    <MudItem xs="12" md="3" Class="d-none d-md-block">
+
+        <MudPaper Class="pa-3 fh-chat-history" Elevation="1">
+
+            <ChatHistoryPanel Conversations="_conversations"
+
+                              ActiveConversationId="_conversationId"
+
+                              IsLoading="_isLoading"
+
+                              IsLoadingMore="_isLoadingMore"
+
+                              HasMore="_hasMore"
+
+                              OnNewChat="StartNewChatAsync"
+
+                              OnLoadMore="LoadMoreConversationsAsync"
+
+                              OnSelect="LoadConversationAsync"
+
+                              OnDelete="DeleteConversationAsync" />
+
+        </MudPaper>
+
+    </MudItem>
+
+
+
+    <MudItem xs="12" md="9">
+
+        <MudHidden Breakpoint="Breakpoint.MdAndUp" Invert="true">
+
+            <MudStack Row="true" Spacing="2" Class="mb-3 fh-chat-mobile-toolbar">
+
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary"
+
+                           StartIcon="@Icons.Material.Filled.History"
+
+                           OnClick="OpenMobileHistory"
+
+                           Disabled="@_isLoading"
+
+                           Class="touch-target">
+
+                    Past chats
+
+                </MudButton>
+
+                <MudButton Variant="Variant.Filled" Color="Color.Primary"
+
+                           StartIcon="@Icons.Material.Filled.Add"
+
+                           OnClick="StartNewChatAsync"
+
+                           Disabled="@_isLoading"
+
+                           Class="touch-target">
+
+                    New Chat
+
+                </MudButton>
+
+            </MudStack>
+
+        </MudHidden>
+
+
+
+        <MudText Typo="Typo.h4" Class="mb-2">Family Assistant</MudText>
+
+        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-4">Ask me to book leave, add shopping items, or check your schedule.</MudText>
+
+
+
+        <MudPaper Class="pa-4 mb-4 fh-chat-messages" Elevation="2">
+
+            @foreach (var msg in _messages)
+
+            {
+
+                <MudPaper Class="@($"pa-3 mb-2 fh-chat-bubble {(msg.Role == "user" ? "fh-chat-bubble-user" : "fh-chat-bubble-assistant")}")">
+
+                    <div class="fh-chat-bubble-role">@msg.Role</div>
+
+                    <div class="fh-chat-bubble-content">@msg.Content</div>
+
+                </MudPaper>
+
+            }
+
+            @if (_isLoading)
+
+            {
+
+                <MudProgressCircular Indeterminate="true" Size="Size.Small" />
+
+            }
+
+        </MudPaper>
+
+
+
+        <MudStack Row="true" Spacing="2" Class="mb-3" Wrap="Wrap.Wrap">
+
+            @foreach (var prompt in _suggestedPrompts)
+
+            {
+
+                <MudChip T="string" OnClick="() => UsePrompt(prompt)" Variant="Variant.Outlined" Disabled="@_isLoading">@prompt</MudChip>
+
+            }
+
+        </MudStack>
+
+
+
+        <MudStack Row="true" Spacing="2">
+
+            <MudTextField @bind-Value="_input" Label="Message" Variant="Variant.Outlined" FullWidth="true"
+
+                          OnKeyUp="OnKeyUp" Disabled="@_isLoading" />
+
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SendAsync" Disabled="@(_isLoading || string.IsNullOrWhiteSpace(_input))"
+
+                       Class="touch-target" Style="min-height: 48px;">Send</MudButton>
+
+        </MudStack>
+
+    </MudItem>
+
+</MudGrid>
+
+
+
+<MudHidden Breakpoint="Breakpoint.MdAndUp" Invert="true">
+
+    <MudDrawer @bind-Open="_mobileHistoryOpen"
+
+               Anchor="Anchor.Left"
+
+               Elevation="2"
+
+               Variant="DrawerVariant.Temporary"
+
+               Class="fh-chat-history-drawer">
+
+        <MudPaper Class="pa-3 fh-chat-history fh-chat-history-mobile" Elevation="0">
+
+            <ChatHistoryPanel Conversations="_conversations"
+
+                              ActiveConversationId="_conversationId"
+
+                              IsLoading="_isLoading"
+
+                              IsLoadingMore="_isLoadingMore"
+
+                              HasMore="_hasMore"
+
+                              OnNewChat="StartNewChatFromMobileAsync"
+
+                              OnLoadMore="LoadMoreConversationsAsync"
+
+                              OnSelect="LoadConversationFromMobileAsync"
+
+                              OnDelete="DeleteConversationAsync" />
+
+        </MudPaper>
+
+    </MudDrawer>
+
+</MudHidden>
+
+
+
+@code {
+
+    private const int PageSize = 3;
+
+
+
+    private readonly List<ChatMessageDto> _messages = [];
+
+    private readonly List<AiConversationSummaryDto> _conversations = [];
+
+    private readonly string[] _suggestedPrompts =
+
+    [
+
+        "Book annual leave next Wednesday",
+
+        "Add milk, bread and eggs",
+
+        "What's on next week?",
+
+        "When is our next free weekend?",
+
+        "What are we eating this week?"
+
+    ];
+
+
+
+    private string _input = "";
+
+    private bool _isLoading;
+
+    private bool _isLoadingMore;
+
+    private bool _hasMore;
+
+    private bool _mobileHistoryOpen;
+
+    private Guid? _conversationId;
+
+
+
+    protected override async Task OnInitializedAsync()
+
+    {
+
+        ResetToGreeting();
+
+        await RefreshConversationsAsync();
+
+    }
+
+
+
+    private void OpenMobileHistory() => _mobileHistoryOpen = true;
+
+
+
+    private async Task StartNewChatFromMobileAsync()
+
+    {
+
+        await StartNewChatAsync();
+
+        _mobileHistoryOpen = false;
+
+    }
+
+
+
+    private async Task LoadConversationFromMobileAsync(Guid conversationId)
+
+    {
+
+        await LoadConversationAsync(conversationId);
+
+        _mobileHistoryOpen = false;
+
+    }
+
+
+
+    private async Task RefreshConversationsAsync()
+
+    {
+
+        var userId = await CurrentUser.GetUserIdAsync();
+
+        if (userId is null) return;
+
+
+
+        var result = await AiService.GetRecentConversationsAsync(userId.Value, skip: 0, limit: PageSize);
+
+        _conversations.Clear();
+
+        _conversations.AddRange(result.Conversations);
+
+        _hasMore = result.HasMore;
+
+    }
+
+
+
+    private async Task LoadMoreConversationsAsync()
+
+    {
+
+        if (_isLoading || _isLoadingMore || !_hasMore) return;
+
+
+
+        var userId = await CurrentUser.GetUserIdAsync();
+
+        if (userId is null) return;
+
+
+
+        _isLoadingMore = true;
+
+        StateHasChanged();
+
+
+
+        try
+
+        {
+
+            var result = await AiService.GetRecentConversationsAsync(userId.Value, skip: _conversations.Count, limit: PageSize);
+
+            _conversations.AddRange(result.Conversations);
+
+            _hasMore = result.HasMore;
+
+        }
+
+        finally
+
+        {
+
+            _isLoadingMore = false;
+
+            StateHasChanged();
+
+        }
+
+    }
+
+
+
+    private async Task LoadConversationAsync(Guid conversationId)
+
+    {
+
+        if (_isLoading || _conversationId == conversationId) return;
+
+
+
+        var userId = await CurrentUser.GetUserIdAsync();
+
+        if (userId is null) return;
+
+
+
+        var messages = await AiService.GetConversationMessagesAsync(userId.Value, conversationId);
+
+        if (messages is null) return;
+
+
+
+        _conversationId = conversationId;
+
+        _messages.Clear();
+
+        _messages.AddRange(messages);
+
+        _input = "";
+
+        StateHasChanged();
+
+    }
+
+
+
+    private async Task DeleteConversationAsync(Guid conversationId)
+
+    {
+
+        if (_isLoading) return;
+
+
+
+        var userId = await CurrentUser.GetUserIdAsync();
+
+        if (userId is null) return;
+
+
+
+        var deleted = await AiService.DeleteConversationAsync(userId.Value, conversationId);
+
+        if (!deleted) return;
+
+
+
+        _conversations.RemoveAll(c => c.Id == conversationId);
+
+
+
+        if (_conversationId == conversationId)
+
+        {
+
+            _conversationId = null;
+
+            ResetToGreeting();
+
+        }
+
+
+
+        StateHasChanged();
+
+    }
+
+
+
+    private async Task StartNewChatAsync()
+
+    {
+
+        if (_isLoading) return;
+
+
+
+        _conversationId = null;
+
+        _input = "";
+
+        ResetToGreeting();
+
+        await RefreshConversationsAsync();
+
+        StateHasChanged();
+
+    }
+
+
+
+    private void ResetToGreeting()
+
+    {
+
+        var name = CurrentUser.DisplayName?.Trim();
+
+        if (string.IsNullOrWhiteSpace(name))
+
+            name = "there";
+
+
+
+        _messages.Clear();
+
+        _messages.Add(new ChatMessageDto("assistant", $"Hi {name}, I am ready to help with your family plans.", DateTime.UtcNow));
+
+    }
+
+
+
+    private async Task SendAsync()
+
+    {
+
+        if (string.IsNullOrWhiteSpace(_input)) return;
+
+        var userId = await CurrentUser.GetUserIdAsync();
+
+        if (userId is null) return;
+
+
+
+        var message = _input.Trim();
+
+        _input = "";
+
+        _messages.Add(new ChatMessageDto("user", message, DateTime.UtcNow));
+
+        _isLoading = true;
+
+        StateHasChanged();
+
+
+
+        _conversationId = await AiService.GetOrCreateConversationIdAsync(userId.Value, _conversationId);
+
+
+
+        var assistantMsg = new ChatMessageDto("assistant", "", DateTime.UtcNow);
+
+        _messages.Add(assistantMsg);
+
+
+
+        try
+
+        {
+
+            await foreach (var chunk in AiService.SendMessageStreamAsync(userId.Value, message, _conversationId))
+
+            {
+
+                assistantMsg = assistantMsg with { Content = assistantMsg.Content + chunk };
+
+                _messages[^1] = assistantMsg;
+
+                StateHasChanged();
+
+            }
+
+        }
+
+        catch (Exception ex)
+
+        {
+
+            _messages[^1] = new ChatMessageDto("assistant", $"Sorry, something went wrong: {ex.Message}", DateTime.UtcNow);
+
+        }
+
+        finally
+
+        {
+
+            _isLoading = false;
+
+            await RefreshConversationsAsync();
+
+            StateHasChanged();
+
+        }
+
+    }
+
+
+
+    private async Task UsePrompt(string prompt)
+
+    {
+
+        _input = prompt;
+
+        await SendAsync();
+
+    }
+
+
+
+    private async Task OnKeyUp(KeyboardEventArgs e)
+
+    {
+
+        if (e.Key == "Enter" && !e.ShiftKey)
+
+            await SendAsync();
+
+    }
+
+}
+

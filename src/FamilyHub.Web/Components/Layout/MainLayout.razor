@@ -1,0 +1,116 @@
+﻿@inherits LayoutComponentBase
+@inject NavigationManager Navigation
+@inject ICurrentUserService CurrentUser
+@inject IJSRuntime JS
+
+<MudThemeProvider @bind-IsDarkMode="_isDark" Theme="_theme" />
+<MudPopoverProvider />
+<MudDialogProvider />
+<MudSnackbarProvider />
+
+<CascadingValue Value="_isDark" Name="IsDarkMode">
+<MudLayout Class="fh-layout">
+    <MudAppBar Elevation="1" Color="Color.Primary" Class="fh-appbar" Fixed="true">
+        <MudIconButton Icon="@Icons.Material.Filled.Menu" Color="Color.Inherit" Edge="Edge.Start" OnClick="ToggleDrawer" Class="touch-target" />
+        <MudText Typo="Typo.h6" Class="fh-appbar-title">Family Hub</MudText>
+        <MudSpacer />
+        <button type="button" class="fh-theme-toggle @(_isDark ? "is-dark" : "is-light")" @onclick="ToggleTheme" aria-label="Toggle light and dark theme">
+            <span class="fh-theme-toggle-track">
+                <span class="fh-theme-toggle-thumb">
+                    @if (_isDark)
+                    {
+                        <span class="fh-theme-icon">🌙</span>
+                    }
+                    else
+                    {
+                        <span class="fh-theme-icon">☀️</span>
+                    }
+                </span>
+            </span>
+        </button>
+        @if (CurrentUser.IsAuthenticated)
+        {
+            <MudText Class="fh-user-name d-none d-sm-inline">@CurrentUser.DisplayName</MudText>
+            <MudIconButton Icon="@Icons.Material.Filled.Logout" Color="Color.Inherit" Href="/signout" />
+        }
+    </MudAppBar>
+
+    <MudDrawer @bind-Open="_drawerOpen" ClipMode="DrawerClipMode.Always" Elevation="2" Class="fh-drawer">
+        <MudNavLink Href="/" Match="NavLinkMatch.All" Icon="@Icons.Material.Filled.Dashboard">Dashboard</MudNavLink>
+        <MudNavLink Href="/calendar" Icon="@Icons.Material.Filled.CalendarMonth">Calendar</MudNavLink>
+        <MudNavLink Href="/chat" Icon="@Icons.Material.Filled.Chat">AI Chat</MudNavLink>
+        <MudNavLink Href="/shopping" Icon="@Icons.Material.Filled.ShoppingCart">Shopping</MudNavLink>
+        <MudNavLink Href="/meals" Icon="@Icons.Material.Filled.Restaurant">Meals</MudNavLink>
+        <MudNavLink Href="/vault" Icon="@Icons.Material.Filled.Lock">Family Vault</MudNavLink>
+        <MudNavLink Href="/settings" Icon="@Icons.Material.Filled.Settings">Settings</MudNavLink>
+    </MudDrawer>
+
+    <MudMainContent Class="fh-main-content">
+        <div class="fh-content-shell">
+            @Body
+        </div>
+    </MudMainContent>
+</MudLayout>
+</CascadingValue>
+
+<div id="blazor-error-ui" data-nosnippet>
+    An unhandled error has occurred.
+    <a href="." class="reload">Reload</a>
+    <span class="dismiss">🗙</span>
+</div>
+
+@code {
+    private bool _drawerOpen;
+    private bool _isDark = true;
+    private DotNetObjectReference<MainLayout>? _dotNetRef;
+
+    private readonly MudTheme _theme = new()
+    {
+        PaletteLight = new PaletteLight
+        {
+            Primary = "#5B4FCF",
+            Secondary = "#0E9AA7",
+            AppbarBackground = "#5B4FCF",
+            Background = "#eef1f8",
+            Surface = "#ffffff",
+            DrawerBackground = "#ffffff",
+            DrawerText = "#1f2937"
+        },
+        PaletteDark = new PaletteDark
+        {
+            Primary = "#7C4DFF",
+            Secondary = "#18FFFF",
+            AppbarBackground = "#1a1a2e",
+            Background = "#12141c",
+            Surface = "#1e2230",
+            DrawerBackground = "#161925",
+            DrawerText = "#e5e7eb"
+        }
+    };
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        _dotNetRef = DotNetObjectReference.Create(this);
+        _isDark = await JS.InvokeAsync<bool>("familyHubTheme.resolve");
+        await JS.InvokeVoidAsync("familyHubTheme.applyDocumentTheme", _isDark);
+        await JS.InvokeVoidAsync("familyHubTheme.watch", _dotNetRef);
+        StateHasChanged();
+    }
+
+    private async Task ToggleTheme()
+    {
+        _isDark = !_isDark;
+        await JS.InvokeVoidAsync("familyHubTheme.set", _isDark);
+    }
+
+    [JSInvokable]
+    public Task OnSystemThemeChanged(bool isDark)
+    {
+        _isDark = isDark;
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
+    private void ToggleDrawer() => _drawerOpen = !_drawerOpen;
+}

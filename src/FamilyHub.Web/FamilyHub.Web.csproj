@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+
+
+  <ItemGroup>
+
+    <ProjectReference Include="..\FamilyHub.Application\FamilyHub.Application.csproj" />
+
+    <ProjectReference Include="..\FamilyHub.Infrastructure\FamilyHub.Infrastructure.csproj" />
+
+  </ItemGroup>
+
+
+
+  <PropertyGroup>
+
+    <TargetFramework>net10.0</TargetFramework>
+
+    <Nullable>enable</Nullable>
+
+    <ImplicitUsings>enable</ImplicitUsings>
+
+    <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
+
+  </PropertyGroup>
+
+
+
+  <ItemGroup>
+
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.Google" Version="10.0.0" />
+
+    <PackageReference Include="MudBlazor" Version="8.6.0" />
+
+  </ItemGroup>
+
+
+
+</Project>
+
