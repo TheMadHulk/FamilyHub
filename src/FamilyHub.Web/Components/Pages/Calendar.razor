@@ -1,5 +1,5 @@
 @page "/calendar"
-@rendermode InteractiveServer
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
 @attribute [Microsoft.AspNetCore.Authorization.Authorize]
 @inject ICalendarService CalendarService
 @inject IFamilyVaultService VaultService
@@ -41,7 +41,14 @@
             </div>
         </div>
         <div class="fh-today-group-body fh-month-body">
-            <div id="family-calendar" class="fh-fullcalendar @(IsDarkMode ? "is-dark" : "is-light")"></div>
+            @if (!_dataReady)
+            {
+                <div class="fh-loading">
+                    <div class="fh-spinner"></div>
+                    <span class="fh-loading-text">Loading calendar…</span>
+                </div>
+            }
+            <div id="family-calendar" class="fh-fullcalendar @(IsDarkMode ? "is-dark" : "is-light")" hidden="@(!_dataReady)"></div>
         </div>
     </section>
 </div>

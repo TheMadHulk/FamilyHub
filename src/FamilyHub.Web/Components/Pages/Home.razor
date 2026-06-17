@@ -1,5 +1,5 @@
 ﻿@page "/"
-@rendermode InteractiveServer
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
 @attribute [Microsoft.AspNetCore.Authorization.Authorize]
 @inject ICalendarService CalendarService
 @inject IShoppingListService ShoppingListService
@@ -50,6 +50,15 @@
         </section>
     </header>
 
+    @if (_isLoading)
+    {
+        <div class="fh-loading">
+            <div class="fh-spinner"></div>
+            <span class="fh-loading-text">Loading your dashboard…</span>
+        </div>
+    }
+    else
+    {
     <section class="fh-family-bar">
         @foreach (var member in _members)
         {
@@ -162,6 +171,7 @@
             </div>
         </section>
     </div>
+    }
 </div>
 <EventDetailsModal IsOpen="@_showEventModal" Event="@_selectedEvent" OnClose="CloseEventDetails" OnChanged="HandleEventChangedAsync" />
 
@@ -179,6 +189,7 @@
     private Timer? _clockTimer;
     private bool _showEventModal;
     private CalendarEventDto? _selectedEvent;
+    private bool _isLoading = true;
 
     protected override async Task OnInitializedAsync()
     {
@@ -186,15 +197,22 @@
         _todayUk = DateOnly.FromDateTime(FamilyUiHelpers.ToUkLocal(DateTime.UtcNow));
         _weekStart = FamilyUiHelpers.GetWeekStart(_todayUk);
         UpdateClock();
-        await ReloadWeekEventsAsync();
-        _shopping = await ShoppingListService.GetActiveAsync();
-        _meals = await MealPlannerService.GetWeekAsync();
-        _members = await VaultService.GetFamilyMembersAsync();
-        _weather = await WeatherService.GetCurrentAsync() ?? _weather;
+        try
+        {
+            await ReloadWeekEventsAsync();
+            _shopping = await ShoppingListService.GetActiveAsync();
+            _meals = await MealPlannerService.GetWeekAsync();
+            _members = await VaultService.GetFamilyMembersAsync();
+            _weather = await WeatherService.GetCurrentAsync() ?? _weather;
 
-        var displayName = CurrentUser.DisplayName?.Trim();
-        if (!string.IsNullOrWhiteSpace(displayName))
-            _familyTitle = $"{displayName.Split(' ')[0]} Family";
+            var displayName = CurrentUser.DisplayName?.Trim();
+            if (!string.IsNullOrWhiteSpace(displayName))
+                _familyTitle = $"{displayName.Split(' ')[0]} Family";
+        }
+        finally
+        {
+            _isLoading = false;
+        }
 
         _clockTimer = new Timer(_ =>
         {
