@@ -94,7 +94,7 @@ public class CalendarService(FamilyHubDatabase db, IRotaService rotaService) : I
     public async Task<IReadOnlyList<CalendarEventDto>> GetEventsAsync(DateTime fromUtc, DateTime toUtc, CancellationToken ct = default)
     {
         var (from, to) = ToUkInclusiveRange(fromUtc, toUtc);
-        var bintaWorkingDays = await EnsureRotaAlignedAsync(from, to, ct);
+        var alignment = await EnsureRotaAlignedAsync(from, to, ct);
 
         var events = await db.CalendarEvents
             .Find(e => e.StartUtc < toUtc && e.EndUtc > fromUtc)
@@ -103,12 +103,12 @@ public class CalendarService(FamilyHubDatabase db, IRotaService rotaService) : I
         var names = await MongoQueries.GetMemberNamesAsync(db, events.Select(e => e.FamilyMemberId), ct);
         var dtos = events.Select(e => ToDto(e, e.FamilyMemberId is Guid id && names.TryGetValue(id, out var n) ? n : null)).ToList();
 
-        return bintaWorkingDays is null
+        return alignment is null
             ? dtos
-            : CalendarDisplayLogic.Reconcile(dtos, bintaWorkingDays, from, to);
+            : CalendarDisplayLogic.Reconcile(dtos, alignment.WorkingDays, from, to, bintaNightDays: alignment.NightDays);
     }
 
-    private async Task<HashSet<DateOnly>?> EnsureRotaAlignedAsync(DateOnly from, DateOnly to, CancellationToken ct)
+    private async Task<RotaAlignment?> EnsureRotaAlignedAsync(DateOnly from, DateOnly to, CancellationToken ct)
     {
         var binta = await MongoQueries.FindMemberByNameAsync(db, "Binta", ct);
         if (binta is null)
@@ -119,6 +119,10 @@ public class CalendarService(FamilyHubDatabase db, IRotaService rotaService) : I
             .ToListAsync(ct);
         var bintaWorkingDays = shifts
             .Where(s => s.ShiftType != ShiftType.Off && s.ShiftType != ShiftType.AnnualLeave)
+            .Select(s => s.Date)
+            .ToHashSet();
+        var bintaNightDays = shifts
+            .Where(s => s.ShiftType == ShiftType.Night)
             .Select(s => s.Date)
             .ToHashSet();
 
@@ -145,8 +149,10 @@ public class CalendarService(FamilyHubDatabase db, IRotaService rotaService) : I
             await db.CalendarEvents.DeleteManyAsync(e => staleIds.Contains(e.Id), ct);
 
         await rotaService.SyncMidhunRoutineAsync(from, to, null, CalendarEventSources.Reconcile, ct);
-        return bintaWorkingDays;
+        return new RotaAlignment(bintaWorkingDays, bintaNightDays);
     }
+
+    private sealed record RotaAlignment(HashSet<DateOnly> WorkingDays, HashSet<DateOnly> NightDays);
 
     private static (DateOnly From, DateOnly ToInclusive) ToUkInclusiveRange(DateTime fromUtc, DateTime toUtc)
     {

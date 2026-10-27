@@ -219,7 +219,7 @@ public static class FamilyUiHelpers
                 return false;
 
             var label = GetEventLabel(NormalizeTitle(e.Title));
-            return label is "long day" or "night";
+            return label.StartsWith("long day", StringComparison.Ordinal);
         });
 
     public static bool OverlapsDay(CalendarEventDto evt, DateOnly day)

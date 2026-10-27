@@ -144,6 +144,10 @@
             _uploadProgressPercent = 100;
             Snackbar.Add($"Imported {_lastImportCount} shifts. Open Dashboard and Calendar to refresh.", Severity.Success);
         }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Rota import failed: {ex.Message}", Severity.Error);
+        }
         finally
         {
             _importing = false;

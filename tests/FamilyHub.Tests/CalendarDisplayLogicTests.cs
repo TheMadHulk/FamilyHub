@@ -83,6 +83,41 @@ public class CalendarDisplayLogicTests
     }
 
     [Fact]
+    public void Reconcile_UsesOffice_WhenBintaIsOnNight()
+    {
+        var night = CreateEvent("Binta - Night", Wednesday, "Binta");
+        var workingDays = new HashSet<DateOnly> { Wednesday };
+        var nightDays = new HashSet<DateOnly> { Wednesday };
+
+        var result = CalendarDisplayLogic.Reconcile(
+            [night],
+            workingDays,
+            Wednesday,
+            Wednesday,
+            bintaNightDays: nightDays);
+
+        Assert.Contains(result, e => e.Title == "Binta - Night");
+        Assert.Contains(result, e => e.Title == MidhunRoutinePattern.OfficeTitle);
+        Assert.DoesNotContain(result, e => e.Title == MidhunRoutinePattern.WfhTitle);
+    }
+
+    [Fact]
+    public void Reconcile_KeepsTimedLongDay_AndUsesWfh()
+    {
+        var shift = CreateEvent("Binta - Long Day (10:00-22:00)", Wednesday, "Binta");
+        var workingDays = new HashSet<DateOnly> { Wednesday };
+
+        var result = CalendarDisplayLogic.Reconcile(
+            [shift],
+            workingDays,
+            Wednesday,
+            Wednesday);
+
+        Assert.Contains(result, e => e.Title == "Binta - Long Day (10:00-22:00)");
+        Assert.Contains(result, e => e.Title == MidhunRoutinePattern.WfhTitle);
+    }
+
+    [Fact]
     public void Reconcile_LeavesHolidayRoutineUntouched()
     {
         var holiday = CreateEvent("Midhun - Holiday (Leave)", Wednesday, "Midhun");

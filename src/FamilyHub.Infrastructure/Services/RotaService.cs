@@ -93,7 +93,8 @@ public class RotaService(
         foreach (var row in uniqueRows)
         {
             if (!TryParseDate(row.Date, out var date)) continue;
-            var shiftType = ParseShiftType(row.Shift);
+            var shiftType = ResolveShiftType(row);
+            var tenToTen = shiftType == ShiftType.LongDay && row.Kind == ApexCellKind.LongDayTenToTen;
             var member = ResolveMember(row.Name, defaultMember, memberByName);
             shiftsToInsert.Add(new Shift
             {
@@ -101,16 +102,19 @@ public class RotaService(
                 FamilyMemberId = member.Id,
                 Date = date,
                 ShiftType = shiftType,
-                CustomLabel = shiftType == ShiftType.Custom ? row.Shift : null,
+                CustomLabel = shiftType == ShiftType.Custom ? row.Shift : tenToTen ? ApexRotaParser.LongDayTimeLabel : null,
                 SourceImportId = import.Id
             });
 
             if (shiftType is ShiftType.LongDay or ShiftType.Night)
             {
+                var shiftLabel = tenToTen
+                    ? $"Long Day ({ApexRotaParser.LongDayTimeLabel})"
+                    : FormatShiftTypeLabel(shiftType);
                 shiftEventsToInsert.Add(new CalendarEvent
                 {
                     Id = Guid.NewGuid(),
-                    Title = $"{member.Name} - {FormatShiftTypeLabel(shiftType)}",
+                    Title = $"{member.Name} - {shiftLabel}",
                     StartUtc = date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc),
                     EndUtc = date.ToDateTime(TimeOnly.MaxValue, DateTimeKind.Utc),
                     AllDay = true,
@@ -243,7 +247,8 @@ public class RotaService(
             return apexRows.Select(r => new RotaRow(
                 r.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 r.RawShift,
-                rotaOptions.Value.DefaultFamilyMemberName)).ToList();
+                rotaOptions.Value.DefaultFamilyMemberName,
+                r.Kind)).ToList();
         }
 
         return ParseTabularExcel(stream);
@@ -329,6 +334,22 @@ public class RotaService(
             return true;
         return DateOnly.TryParse(value, new CultureInfo("en-GB"), DateTimeStyles.None, out date);
     }
+
+    public static ShiftType ResolveShiftType(string rawShift, ApexCellKind kind)
+    {
+        var parsed = ParseShiftType(rawShift);
+        if (parsed is ShiftType.Off or ShiftType.AnnualLeave)
+            return parsed;
+
+        return kind switch
+        {
+            ApexCellKind.Night => ShiftType.Night,
+            ApexCellKind.LongDayTenToTen => ShiftType.LongDay,
+            _ => parsed
+        };
+    }
+
+    private static ShiftType ResolveShiftType(RotaRow row) => ResolveShiftType(row.Shift, row.Kind);
 
     public static ShiftType ParseShiftType(string value)
     {
@@ -447,8 +468,8 @@ public class RotaService(
         var bintaShifts = await db.Shifts
             .Find(s => s.FamilyMemberId == bintaId && s.Date >= from && s.Date <= to)
             .ToListAsync(ct);
-        var bintaWorkingDays = bintaShifts
-            .Where(s => s.ShiftType != ShiftType.Off && s.ShiftType != ShiftType.AnnualLeave)
+        var bintaDaytimeDays = bintaShifts
+            .Where(s => s.ShiftType is not (ShiftType.Off or ShiftType.AnnualLeave or ShiftType.Night))
             .Select(s => s.Date)
             .ToHashSet();
         var ukHolidays = await GetUkPublicHolidaysAsync(from, to, ct);
@@ -464,7 +485,7 @@ public class RotaService(
                     title = $"{MidhunHolidayPrefix} ({holidayName})";
                 else if (midhunLeaveDays.Contains(date))
                     title = $"{MidhunHolidayPrefix} (Leave)";
-                else if (bintaWorkingDays.Contains(date))
+                else if (bintaDaytimeDays.Contains(date))
                     title = WfhTitle;
                 else
                     title = MidhunRoutinePattern.GetRoutineTitle(date.DayOfWeek);
@@ -602,5 +623,5 @@ public class RotaService(
                 : null;
     }
 
-    private record RotaRow(string Date, string Shift, string? Name);
+    private record RotaRow(string Date, string Shift, string? Name, ApexCellKind Kind = ApexCellKind.Unspecified);
 }

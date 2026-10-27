@@ -15,8 +15,12 @@ public static class CalendarDisplayLogic
         IReadOnlySet<DateOnly> bintaWorkingDays,
         DateOnly from,
         DateOnly to,
-        string midhunName = "Midhun")
+        string midhunName = "Midhun",
+        IReadOnlySet<DateOnly>? bintaNightDays = null)
     {
+        var daytimeDays = bintaNightDays is { Count: > 0 }
+            ? bintaWorkingDays.Where(d => !bintaNightDays.Contains(d)).ToHashSet()
+            : bintaWorkingDays;
         var filtered = events
             .Where(e => !IsStaleBintaShiftEventInternal(e, bintaWorkingDays, from, to))
             .ToList();
@@ -26,7 +30,7 @@ public static class CalendarDisplayLogic
             if (date.DayOfWeek is < DayOfWeek.Monday or > DayOfWeek.Friday)
                 continue;
 
-            var expectedTitle = GetExpectedMidhunRoutineTitle(date, bintaWorkingDays);
+            var expectedTitle = GetExpectedMidhunRoutineTitle(date, daytimeDays);
             var routines = filtered
                 .Where(e => IsMidhunRoutineEvent(e, midhunName) && OverlapsUkDay(e, date))
                 .ToList();
@@ -75,7 +79,8 @@ public static class CalendarDisplayLogic
             return false;
 
         var label = GetEventLabel(normalized);
-        return label is "long day" or "night";
+        return label.StartsWith("long day", StringComparison.Ordinal)
+            || label.StartsWith("night", StringComparison.Ordinal);
     }
 
     public static bool IsStaleBintaShiftEvent(
@@ -111,7 +116,8 @@ public static class CalendarDisplayLogic
             return false;
 
         var label = GetEventLabel(NormalizeTitle(e.Title));
-        return label is "long day" or "night";
+        return label.StartsWith("long day", StringComparison.Ordinal)
+            || label.StartsWith("night", StringComparison.Ordinal);
     }
 
     private static bool IsHolidayRoutine(CalendarEventDto e) =>
